@@ -87,6 +87,10 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
     map.addLayer({ id: 'route-line', type: 'line', source: 'route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': '${colors.route}', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 16, 10] } });
+    map.addSource('flags', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'flags-line', type: 'line', source: 'flags',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '${colors.danger}', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 4, 16, 11] } });
     map.addSource('pois', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'pois-circle', type: 'circle', source: 'pois',
       paint: {
@@ -134,6 +138,14 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
         map.getSource('route').setData(cmd.coords ? {
           type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: cmd.coords }
         } : EMPTY);
+        break;
+      case 'flags':
+        map.getSource('flags').setData({
+          type: 'FeatureCollection',
+          features: (cmd.lines || []).map(function (coords) {
+            return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } };
+          })
+        });
         break;
       case 'fit':
         map.fitBounds(cmd.bounds, { padding: cmd.padding || 60, duration: 800, bearing: 0, pitch: 0, maxZoom: 15 });

@@ -123,9 +123,9 @@ export default function VehicleScreen() {
         <View style={styles.warn}>
           <Icon name="alert" color={colors.warn} />
           <Text style={styles.warnText}>
-            Over 19 m, 4.3 m high, 2.5 m wide or 42.5 t needs a restricted access network or permit. Routes avoid mapped
-            height, weight and length limits, but B-double and road train networks are not in the map data. Check the NHVR
-            Route Planner or your state&apos;s network maps.
+            Over 19 m, 4.3 m high, 2.5 m wide or 42.5 t needs a restricted access network or permit. In Queensland, routes
+            over 19 m are checked against the gazetted B-double and road train networks. Elsewhere, check the NHVR Route
+            Planner or your state&apos;s network maps.
           </Text>
         </View>
       ) : null}
@@ -140,6 +140,10 @@ export default function VehicleScreen() {
       <Text style={styles.footnote}>
         Routes are worked out with these figures. Bridge heights and load limits come from OpenStreetMap and may be missing or out
         of date. Always obey road signs.
+      </Text>
+      <Text style={styles.footnote}>
+        Queensland heavy vehicle routes © The State of Queensland (Department of Transport and Main Roads) 2025, CC BY 3.0 AU.
+        Queensland boundary © Australian Bureau of Statistics, CC BY 4.0.
       </Text>
     </ScrollView>
   );

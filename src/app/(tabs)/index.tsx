@@ -17,7 +17,9 @@ import { summarise as summariseFatigue } from '@/lib/fatigue';
 import { distanceM, pointAlong, type LatLon } from '@/lib/geo';
 import { initialTracker, track, type Fix, type Progress, type TrackerState } from '@/lib/navigation';
 import { findTruckStops, searchPlaces, type Place, type Poi } from '@/lib/places';
-import { fetchRoute, type Route } from '@/lib/routing';
+import { checkRoute, pickRoute, requiredLevel, stretchLines, type NetworkCheck } from '@/lib/network';
+import { getQldNetwork } from '@/lib/qldNetwork';
+import { fetchRoutes, type Route } from '@/lib/routing';
 import { needsRavCheck, summarise as summariseVehicle } from '@/lib/vehicle';
 import { speak, stopSpeaking } from '@/lib/voice';
 import { useAppState } from '@/state/AppState';
@@ -50,6 +52,8 @@ export default function DriveScreen() {
   const [routeError, setRouteError] = useState<string | null>(null);
   const routeAbort = useRef<AbortController | null>(null);
   const [routeAttempt, setRouteAttempt] = useState(0);
+  const [network, setNetwork] = useState<{ route: Route; check: NetworkCheck; picked: boolean } | null>(null);
+  const networkInfo = network && network.route === route ? network : null;
 
   const [editing, setEditing] = useState<SearchField | null>(null);
   const [query, setQuery] = useState('');
@@ -120,8 +124,20 @@ export default function DriveScreen() {
       setRouteLoading(true);
       if (!reroute) setRouteError(null);
       try {
-        const r = await fetchRoute([from, ...viaStops, destination], vehicle, { headingDeg: heading, signal: ctrl.signal });
+        const level = requiredLevel(vehicle);
+        const routes = await fetchRoutes([from, ...viaStops, destination], vehicle, {
+          headingDeg: heading,
+          signal: ctrl.signal,
+          alternates: level !== null ? 2 : 0,
+        });
         if (ctrl.signal.aborted) return null;
+        let r = routes[0];
+        if (level !== null) {
+          const net = getQldNetwork();
+          const best = pickRoute(routes.map((route) => ({ route, check: checkRoute(net, route, level) })));
+          r = best.route;
+          setNetwork(best.check ? { route: r, check: best.check, picked: r !== routes[0] } : null);
+        }
         setRoute(r);
         setRouteError(null);
         return r;
@@ -199,6 +215,13 @@ export default function DriveScreen() {
     if (!mapReady) return;
     mapRef.current?.send({ type: 'route', coords: route ? route.shape.map((p) => [p.lon, p.lat]) : null });
   }, [route, mapReady]);
+  useEffect(() => {
+    if (!mapReady) return;
+    mapRef.current?.send({
+      type: 'flags',
+      lines: networkInfo && route ? stretchLines(route, networkInfo.check) : [],
+    });
+  }, [networkInfo, route, mapReady]);
   useEffect(() => {
     if (!mapReady) return;
     mapRef.current?.send({ type: 'destination', lat: destination?.lat, lon: destination?.lon });
@@ -544,6 +567,7 @@ export default function DriveScreen() {
             error={routeError}
             destinationName={destination.name}
             ravWarning={needsRavCheck(vehicle)}
+            network={networkInfo ? { check: networkInfo.check, picked: networkInfo.picked } : null}
             canStart={hasGps}
             onStart={() => beginNavigation(false)}
             onDemo={() => beginNavigation(true)}

@@ -8,7 +8,7 @@ It routes for your actual rig: height, width, length, gross mass, axle load and 
 
 - **Truck routing.** Routes avoid roads with mapped height, width, length, weight and axle-load limits, and roads closed to dangerous goods. Options to avoid tolls, ferries and unsealed roads. Prefers highways over minor streets.
 - **Vehicle presets.** Medium rigid, heavy rigid, semi-trailer, 4.6 m high semi, B-double, and type 1 and type 2 road trains, all editable.
-- **Restricted access warning.** Combinations over 19 m, 4.3 m high, 2.5 m wide or 42.5 t get a reminder to check the route against state B-double and road train networks, which are not in the map data.
+- **Queensland B-double and road train networks.** For combinations over 19 m, routes in Queensland are checked against TMR's gazetted heavy vehicle routes. The app asks for alternative routes, picks the one with the least distance off the network for your combination, and draws any off-network stretches in red with their street names. Elsewhere, combinations over 19 m, 4.3 m high, 2.5 m wide or 42.5 t get a reminder to check state network maps.
 - **Turn-by-turn navigation.** Spoken prompts start 2 km out at highway speed, then again just before the turn, with a "then" prompt for turns close together. Off-route detection and automatic rerouting. The screen stays on while navigating.
 - **Speed.** Current speed with a red warning above your truck's limit (100 km/h by default).
 - **Truck stops and rest areas.** Rest areas, roadhouses and diesel stations tagged for heavy vehicles within 40 km, with toilets, water, AdBlue and 24/7 noted when mapped. Add one as a stop or go straight there.
@@ -58,8 +58,22 @@ npx expo-doctor
 | Truck routing | `src/lib/routing.ts` | [Valhalla](https://github.com/valhalla/valhalla) `truck` costing on the public FOSSGIS server |
 | Place search | `src/lib/places.ts` | [Photon](https://photon.komoot.io/), limited to Australia |
 | Truck stops | `src/lib/places.ts` | [Overpass API](https://overpass-api.de/), with fallback servers |
+| Queensland networks | `src/lib/network.ts`, `src/data/qld-hv-network.json` | Bundled TMR data, checked on the phone |
 | Turn-by-turn | `src/lib/navigation.ts` | Runs on the phone |
 | Fatigue rules | `src/lib/fatigue.ts` | Runs on the phone |
+
+### Queensland heavy vehicle routes
+
+`src/data/qld-hv-network.json` is built from TMR's Heavy Vehicle Routes - Queensland dataset, downloaded from [QSpatial](https://qldspatial.information.qld.gov.au/catalogue/) with `scripts/build_qld_network.py`. It keeps the 23 m and 25/26 m B-double, Type 1 and Type 2 road train networks and roads where those combinations are banned, simplified to about 2 m. Each network also admits the smaller combinations. The Queensland outline comes from the ABS 2021 state boundaries and limits the check to Queensland roads.
+
+To rebuild it from a newer download:
+
+```bash
+pip install pyogrio shapely
+python scripts/build_qld_network.py path/to/HeavyVehicleRoutes.gdb
+```
+
+Queensland heavy vehicle routes © The State of Queensland (Department of Transport and Main Roads) 2025, [CC BY 3.0 AU](https://creativecommons.org/licenses/by/3.0/au/). Queensland boundary © Australian Bureau of Statistics, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 The vehicle profile, fatigue log and voice setting are saved on the phone.
 
@@ -68,7 +82,7 @@ None of these services need an API key. The public Valhalla, Photon and Overpass
 ## Limits
 
 - **Map data.** Bridge clearances, load limits and truck bans come from OpenStreetMap. They are good on major freight routes but can be missing or wrong elsewhere. Always obey signs.
-- **Restricted access networks.** B-double, road train and over-dimension networks, plus permit conditions, are not in OpenStreetMap. Check the [NHVR Route Planner](https://www.nhvr.gov.au/road-access/route-planner) and your state's network maps.
+- **Restricted access networks.** Only Queensland's B-double and road train networks are checked. TMR stopped updating that dataset in April 2024 and points to the [NHVR National Network Map](https://www.nhvr.gov.au/road-access/route-planner); its companion restrictions dataset (time of day and other conditions) is not included. The check matches route points to network roads within 35 m, so a parallel service road can occasionally pass. Higher Mass Limits, PBS and over-dimension networks, permits and other states are not checked.
 - **Fatigue.** Only Standard Hours for solo drivers in HVNL states (QLD, NSW, VIC, SA, TAS, ACT) are covered. Two-up, BFM and AFM schemes, WA and the NT have different rules, and the 14-day night rest rule is not counted down. The app is a planning aid, not an electronic work diary, so keep your National Driver Work Diary.
 - **Background use.** Navigation runs with the app open on screen, which is how a dash-mounted phone is used. Navigation with the screen locked would need a development build with background location.
 - **Offline.** Maps and routing need mobile data. Remote areas without coverage keep the route already loaded, but cannot reroute.
