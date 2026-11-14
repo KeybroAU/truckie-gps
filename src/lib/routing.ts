@@ -33,8 +33,10 @@ export type Route = {
 
 export const MANEUVER_DESTINATION = [4, 5, 6];
 
-export function buildRouteRequest(stops: LatLon[], vehicle: VehicleProfile, headingDeg?: number) {
+export function buildRouteRequest(stops: LatLon[], vehicle: VehicleProfile, headingDeg?: number, alternates = 0) {
   return {
+    // Valhalla only offers alternatives between two points.
+    ...(alternates > 0 && stops.length === 2 ? { alternates } : {}),
     locations: stops.map((s, i) => ({
       lat: s.lat,
       lon: s.lon,
@@ -76,30 +78,42 @@ type ValhallaManeuver = {
   end_shape_index: number;
 };
 
-type ValhallaResponse = {
-  trip?: {
-    legs: { shape: string; maneuvers: ValhallaManeuver[] }[];
-    summary: {
-      length: number;
-      time: number;
-      has_toll?: boolean;
-      has_ferry?: boolean;
-      has_time_restrictions?: boolean;
-      min_lat: number;
-      min_lon: number;
-      max_lat: number;
-      max_lon: number;
-    };
+type ValhallaTrip = {
+  legs: { shape: string; maneuvers: ValhallaManeuver[] }[];
+  summary: {
+    length: number;
+    time: number;
+    has_toll?: boolean;
+    has_ferry?: boolean;
+    has_time_restrictions?: boolean;
+    min_lat: number;
+    min_lon: number;
+    max_lat: number;
+    max_lon: number;
   };
+};
+
+type ValhallaResponse = {
+  trip?: ValhallaTrip;
+  alternates?: { trip: ValhallaTrip }[];
   error_code?: number;
   error?: string;
 };
 
-export function parseRoute(json: ValhallaResponse): Route {
+/** The main route first, then any alternatives. */
+export function parseRoutes(json: ValhallaResponse): Route[] {
   if (!json.trip) throw new RouteError(describeError(json));
+  return [json.trip, ...(json.alternates ?? []).map((a) => a.trip)].map(parseTrip);
+}
+
+export function parseRoute(json: ValhallaResponse): Route {
+  return parseRoutes(json)[0];
+}
+
+function parseTrip(trip: ValhallaTrip): Route {
   const shape: LatLon[] = [];
   const maneuvers: Maneuver[] = [];
-  for (const leg of json.trip.legs) {
+  for (const leg of trip.legs) {
     const legShape = decodePolyline(leg.shape);
     // Each leg repeats the previous leg's last point.
     const offset = shape.length === 0 ? 0 : shape.length - 1;
@@ -122,7 +136,7 @@ export function parseRoute(json: ValhallaResponse): Route {
   const cleaned = maneuvers.filter(
     (m, i) => i === maneuvers.length - 1 || !MANEUVER_DESTINATION.includes(m.type),
   );
-  const s = json.trip.summary;
+  const s = trip.summary;
   return {
     shape,
     cumulative: cumulativeDistances(shape),
@@ -161,7 +175,15 @@ export async function fetchRoute(
   vehicle: VehicleProfile,
   opts: { headingDeg?: number; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
 ): Promise<Route> {
-  const body = JSON.stringify(buildRouteRequest(stops, vehicle, opts.headingDeg));
+  return (await fetchRoutes(stops, vehicle, opts))[0];
+}
+
+export async function fetchRoutes(
+  stops: LatLon[],
+  vehicle: VehicleProfile,
+  opts: { headingDeg?: number; signal?: AbortSignal; fetchImpl?: typeof fetch; alternates?: number } = {},
+): Promise<Route[]> {
+  const body = JSON.stringify(buildRouteRequest(stops, vehicle, opts.headingDeg, opts.alternates));
   const doFetch = opts.fetchImpl ?? fetch;
   const attempt = withTimeout(ROUTE_TIMEOUT_MS, opts.signal);
   let res: Response;
@@ -187,5 +209,5 @@ export async function fetchRoute(
   } finally {
     attempt.clear();
   }
-  return parseRoute(json);
+  return parseRoutes(json);
 }

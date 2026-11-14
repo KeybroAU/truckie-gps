@@ -7,7 +7,8 @@ import { formatHm, pruneLog, summarise as fatigue, toIntervals, type LogEntry } 
 import { decodePolyline, distanceM, formatDistance, pointAlong, snapToLine, cumulativeDistances } from './geo.ts';
 import { initialTracker, spokenDistance, track } from './navigation.ts';
 import { findTruckStops, parseOverpass, parsePhoton } from './places.ts';
-import { buildRouteRequest, parseRoute, RouteError } from './routing.ts';
+import { buildNetwork, checkRoute, inQueensland, pickRoute, requiredLevel, stretchLines } from './network.ts';
+import { buildRouteRequest, parseRoute, parseRoutes, RouteError } from './routing.ts';
 import { DEFAULT_PROFILE, PRESETS, needsRavCheck, profileFromPreset, validateProfile } from './vehicle.ts';
 
 const fixture = JSON.parse(
@@ -287,5 +288,59 @@ describe('places', () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+describe('queensland network', () => {
+  const load = (name: string) => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
+  const net = buildNetwork(load('../data/qld-hv-network.json'));
+
+  it('maps vehicle length to the network it needs', () => {
+    assert.equal(requiredLevel(DEFAULT_PROFILE), null);
+    assert.equal(requiredLevel({ lengthM: 23 }), 1);
+    assert.equal(requiredLevel({ lengthM: 26 }), 2);
+    assert.equal(requiredLevel({ lengthM: 36.5 }), 3);
+    assert.equal(requiredLevel({ lengthM: 53.5 }), 4);
+    assert.equal(requiredLevel({ lengthM: 60 }), 5);
+  });
+
+  it('places border towns on the right side of the state line', () => {
+    const towns: [string, number, number, boolean][] = [
+      ['Coolangatta', -28.1676, 153.5358, true],
+      ['Tweed Heads', -28.1866, 153.5446, false],
+      ['Goondiwindi', -28.5466, 150.3074, true],
+      ['Boggabilla', -28.6036, 150.3591, false],
+      ['Mungindi QLD', -28.9746, 148.9888, true],
+      ['Camooweal', -19.9213, 138.1196, true],
+      ['Brisbane', -27.4698, 153.0251, true],
+      ['Moree', -29.4658, 149.8456, false],
+    ];
+    for (const [name, lat, lon, inside] of towns) assert.equal(inQueensland(net, { lat, lon }), inside, name);
+  });
+
+  it('picks the Brisbane to Toowoomba alternative that keeps a B-double on the network', () => {
+    const routes = parseRoutes(load('./fixtures/bdouble-brisbane-toowoomba.json'));
+    assert.equal(routes.length, 3);
+    const checks = routes.map((route) => ({ route, check: checkRoute(net, route, 2) }));
+    for (const { route, check } of checks) assert.ok(check.checkedM > route.cumulative[route.cumulative.length - 1] - 100);
+    const best = pickRoute(checks);
+    assert.equal(best.route, routes[1]);
+    const offKm = best.check!.offM / 1000;
+    assert.ok(offKm > 5 && offKm < 20, `${offKm}`);
+    // The highway between the two cities is gazetted; only the city ends are not.
+    assert.ok(best.check!.stretches.every((s) => s.toM < 15_000 || s.fromM > best.route.distanceM - 15_000));
+    assert.equal(stretchLines(best.route, best.check!).length, best.check!.stretches.length);
+  });
+
+  it('only checks the Queensland part of a trip into New South Wales', () => {
+    const [route] = parseRoutes(load('./fixtures/bdouble-goondiwindi-moree.json'));
+    const check = checkRoute(net, route, 2);
+    assert.ok(check.checkedM > 1000 && check.checkedM < 10_000, `${check.checkedM}`);
+  });
+
+  it('passes a road train level route that is fully off the network for a longer combination', () => {
+    const [route] = parseRoutes(fixture);
+    const check = checkRoute(net, route, 5);
+    assert.ok(check.offM > check.checkedM * 0.9);
   });
 });
