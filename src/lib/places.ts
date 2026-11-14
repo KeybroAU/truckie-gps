@@ -40,8 +40,11 @@ export function parsePhoton(json: { features?: PhotonFeature[] }): Place[] {
     const town = p.city ?? p.locality ?? p.district;
     const detail = [p.name ? street : '', town !== name ? town : '', p.state, p.postcode].filter(Boolean).join(', ');
     const id = `${p.osm_type ?? ''}${p.osm_id ?? out.length}`;
-    if (seen.has(id)) continue;
+    // OSM often holds the same place as several objects; show it once.
+    const label = `${name}|${detail}`;
+    if (seen.has(id) || seen.has(label)) continue;
     seen.add(id);
+    seen.add(label);
     out.push({ id, name, detail, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] });
   }
   return out;

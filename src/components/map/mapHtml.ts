@@ -78,6 +78,8 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
   function el(cls) { var d = document.createElement('div'); d.className = cls; return d; }
 
   map.on('load', function () {
+    // Extruded buildings hide the route line when the map is tilted for driving.
+    if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', 'none');
     map.addSource('route', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'route-casing', type: 'line', source: 'route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },

@@ -432,6 +432,7 @@ export default function DriveScreen() {
   return (
     <View style={styles.root}>
       <TruckMap ref={mapRef} initial={AU_CENTER} onEvent={onMapEvent} style={StyleSheet.absoluteFill} />
+      <View style={[styles.statusBar, { height: insets.top }]} pointerEvents="none" />
 
       <View style={[styles.top, { paddingTop: insets.top + 8 }]} pointerEvents="box-none">
         {navigating ? (
@@ -556,6 +557,7 @@ export default function DriveScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  statusBar: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: 'rgba(16,19,23,0.8)' },
   top: { position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 12, gap: 8 },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingBottom: 12, gap: 10 },
   side: { alignItems: 'flex-end', gap: 10 },

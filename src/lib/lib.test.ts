@@ -242,6 +242,10 @@ describe('places', () => {
           properties: { osm_type: 'N', osm_id: 1, name: 'Toowoomba', state: 'Queensland', postcode: '4350', countrycode: 'AU' },
         },
         {
+          geometry: { coordinates: [151.951, -27.561] },
+          properties: { osm_type: 'R', osm_id: 3, name: 'Toowoomba', state: 'Queensland', postcode: '4350', countrycode: 'AU' },
+        },
+        {
           geometry: { coordinates: [-1, 51] },
           properties: { osm_type: 'N', osm_id: 2, name: 'Toowoomba Rd', countrycode: 'GB' },
         },
