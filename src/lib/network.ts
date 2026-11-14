@@ -1,4 +1,4 @@
-import { decodePolyline, pointAlong, type LatLon } from './geo.ts';
+import { decodePolyline, distanceM, pointAlong, type LatLon } from './geo.ts';
 import type { Route } from './routing.ts';
 import type { VehicleProfile } from './vehicle.ts';
 
@@ -13,7 +13,28 @@ export type NetworkData = {
   frozen: string;
   note: string;
   segments: Record<string, string[]>;
+  /** TMR route restrictions: points are [lat, lon, level, type index, text index]. */
+  restrictions?: { types: string[]; texts: string[]; points: [number, number, number, number, number][] };
   queensland: string[];
+};
+
+export type RestrictionKind = 'access' | 'end' | 'turn' | 'time' | 'speed';
+
+const KIND_BY_TYPE: Record<string, RestrictionKind> = {
+  'General Access': 'access',
+  'Route Termination': 'end',
+  'Restricted Driving Manoeuvre': 'turn',
+  'Temporal (Time)': 'time',
+  'Speed Limit': 'speed',
+};
+
+export type Restriction = LatLon & {
+  /** The network the condition is gazetted for, or PROHIBITED. */
+  level: number;
+  kind: RestrictionKind;
+  text: string;
+  /** Direction of the network road at the point, 0-180, or NaN when none is close. */
+  axis: number;
 };
 
 export const PROHIBITED = -1;
@@ -37,6 +58,8 @@ export function requiredLevel(v: Pick<VehicleProfile, 'lengthM'>): number | null
 }
 
 const CELL_DEG = 0.01;
+/** Restriction points sit on the network centreline, which can be offset from the OSM road. */
+const RESTRICTION_M = 40;
 const cellKey = (ix: number, iy: number) => ix * 20000 + iy;
 
 export type Network = {
@@ -45,6 +68,8 @@ export type Network = {
   edges: Float64Array;
   levels: Int8Array;
   cells: Map<number, number[]>;
+  restrictions: Restriction[];
+  restrictionCells: Map<number, number[]>;
   queensland: Outline[];
 };
 
@@ -94,6 +119,16 @@ export function buildNetwork(data: NetworkData): Network {
       }
     }
   }
+  const restrictions: Restriction[] = [];
+  const restrictionCells = new Map<number, number[]>();
+  const r = data.restrictions;
+  for (const [lat, lon, level, type, text] of r?.points ?? []) {
+    const k = cellKey(Math.floor(lon / CELL_DEG), Math.floor((lat + 90) / CELL_DEG));
+    const list = restrictionCells.get(k);
+    if (list) list.push(restrictions.length);
+    else restrictionCells.set(k, [restrictions.length]);
+    restrictions.push({ lat, lon, level, kind: KIND_BY_TYPE[r!.types[type]] ?? 'access', text: r!.texts[text], axis: NaN });
+  }
   const queensland = data.queensland.map((enc): Outline => {
     const ring = decodePolyline(enc, 5);
     let minLat = Infinity;
@@ -118,7 +153,45 @@ export function buildNetwork(data: NetworkData): Network {
     }
     return { ring, minLat, maxLat, minLon, maxLon, bands };
   });
-  return { meta: { name: data.name, attribution: data.attribution, frozen: data.frozen, note: data.note }, edges, levels, cells, queensland };
+  for (const r of restrictions) r.axis = nearestAxis(edges, cells, r);
+  return {
+    meta: { name: data.name, attribution: data.attribution, frozen: data.frozen, note: data.note },
+    edges,
+    levels,
+    cells,
+    restrictions,
+    restrictionCells,
+    queensland,
+  };
+}
+
+function nearestAxis(edges: Float64Array, cells: Map<number, number[]>, p: LatLon): number {
+  const kx = Math.cos((p.lat * Math.PI) / 180) * 111_320;
+  const ky = 110_540;
+  const cx = Math.floor(p.lon / CELL_DEG);
+  const cy = Math.floor((p.lat + 90) / CELL_DEG);
+  let best = RESTRICTION_M * RESTRICTION_M;
+  let axis = NaN;
+  for (let x = cx - 1; x <= cx + 1; x++) {
+    for (let y = cy - 1; y <= cy + 1; y++) {
+      for (const e of cells.get(cellKey(x, y)) ?? []) {
+        const o = e * 4;
+        const ax = (edges[o] - p.lon) * kx;
+        const ay = (edges[o + 1] - p.lat) * ky;
+        const dx = (edges[o + 2] - edges[o]) * kx;
+        const dy = (edges[o + 3] - edges[o + 1]) * ky;
+        const len2 = dx * dx + dy * dy;
+        if (len2 === 0) continue;
+        const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2));
+        const d2 = (ax + dx * t) ** 2 + (ay + dy * t) ** 2;
+        if (d2 < best) {
+          best = d2;
+          axis = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 180;
+        }
+      }
+    }
+  }
+  return axis;
 }
 
 export function inQueensland(net: Network, p: LatLon): boolean {
@@ -188,7 +261,11 @@ export type NetworkCheck = {
   checkedM: number;
   offM: number;
   stretches: Stretch[];
+  /** Gazetted conditions on the route for this vehicle's networks, in driving order. */
+  restrictions: RouteRestriction[];
 };
+
+export type RouteRestriction = Restriction & { alongM: number };
 
 const STEP_M = 25;
 /** Network centrelines and OSM roads are drawn separately and can sit apart on wide roads. */
@@ -199,6 +276,36 @@ const MIN_STRETCH_M = 120;
 const MERGE_GAP_M = 100;
 const END_ZONE_M = 2000;
 const WATER_GAP_M = 2000;
+/** Most restriction points sit at junctions; a route crossing that road is not using it. */
+const AXIS_TOLERANCE_DEG = 30;
+
+/** A condition gazetted for a bigger network still covers smaller combinations using that road. */
+function restrictionApplies(r: Restriction, level: number) {
+  return r.level === PROHIBITED || r.level >= level;
+}
+
+function restrictionsNear(
+  net: Network,
+  p: LatLon,
+  bearing: number,
+  level: number,
+  found: Map<number, number>,
+  alongM: number,
+) {
+  const cx = Math.floor(p.lon / CELL_DEG);
+  const cy = Math.floor((p.lat + 90) / CELL_DEG);
+  for (let x = cx - 1; x <= cx + 1; x++) {
+    for (let y = cy - 1; y <= cy + 1; y++) {
+      for (const i of net.restrictionCells.get(cellKey(x, y)) ?? []) {
+        if (found.has(i)) continue;
+        const r = net.restrictions[i];
+        if (!restrictionApplies(r, level) || distanceM(p, r) > RESTRICTION_M) continue;
+        const diff = Math.abs((((bearing % 180) + 180) % 180) - r.axis);
+        if (Math.min(diff, 180 - diff) <= AXIS_TOLERANCE_DEG) found.set(i, alongM);
+      }
+    }
+  }
+}
 
 export function checkRoute(net: Network, route: Route, level: number): NetworkCheck {
   const total = route.cumulative[route.cumulative.length - 1] ?? 0;
@@ -206,11 +313,14 @@ export function checkRoute(net: Network, route: Route, level: number): NetworkCh
   const raw: { fromM: number; toM: number; kind: Stretch['kind'] }[] = [];
   let open: { fromM: number; toM: number; kind: Stretch['kind'] } | null = null;
 
+  const found = new Map<number, number>();
   const points: LatLon[] = [];
+  const bearings: number[] = [];
   const inside: boolean[] = [];
   for (let d = 0; d <= total; d += STEP_M) {
-    const { point } = pointAlong(route.shape, route.cumulative, d);
+    const { point, bearing } = pointAlong(route.shape, route.cumulative, d);
     points.push(point);
+    bearings.push(bearing);
     inside.push(inQueensland(net, point));
   }
   // The state boundary follows the coast up estuaries, so bridges over them read as outside.
@@ -233,6 +343,7 @@ export function checkRoute(net: Network, route: Route, level: number): NetworkCh
       checkedM += Math.min(STEP_M, total - d);
       const near = levelsNear(net, point, MATCH_M);
       if (near.best < level) kind = near.prohibited ? 'prohibited' : 'off';
+      restrictionsNear(net, point, bearings[i], level, found, d);
     }
     if (kind && open && open.kind === kind) {
       open.toM = Math.min(total, d + STEP_M);
@@ -257,7 +368,15 @@ export function checkRoute(net: Network, route: Route, level: number): NetworkCh
       streets: streetsBetween(route, s.fromM, s.toM),
       atEnd: s.fromM < END_ZONE_M || s.toM > total - END_ZONE_M,
     }));
-  return { level, checkedM, offM: stretches.reduce((sum, s) => sum + s.toM - s.fromM, 0), stretches };
+  const restrictions: RouteRestriction[] = [];
+  const texts = new Set<string>();
+  for (const [i, alongM] of [...found].sort((a, b) => a[1] - b[1])) {
+    const r = net.restrictions[i];
+    if (texts.has(r.text)) continue;
+    texts.add(r.text);
+    restrictions.push({ ...r, alongM });
+  }
+  return { level, checkedM, offM: stretches.reduce((sum, s) => sum + s.toM - s.fromM, 0), stretches, restrictions };
 }
 
 function streetsBetween(route: Route, fromM: number, toM: number): string[] {

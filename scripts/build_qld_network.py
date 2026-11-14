@@ -1,8 +1,10 @@
-"""Builds src/data/qld-hv-network.json from the TMR "Heavy Vehicle Routes - Queensland"
-file geodatabase (QSpatial order, TMR.QLD_HV_ROUTES) and the ABS ASGS 2021 state boundaries.
+"""Builds src/data/qld-hv-network.json from TMR's "Heavy Vehicle Routes - Queensland"
+(TMR.QLD_HV_ROUTES) and "Heavy Vehicle Routes Restrictions - Queensland"
+(TMR.QLD_HV_ROUTES_RESTRICTIONS) file geodatabases from QSpatial, and the ABS ASGS 2021
+state boundaries.
 
     pip install pyogrio shapely
-    python scripts/build_qld_network.py path/to/data.gdb
+    python scripts/build_qld_network.py path/to/routes.gdb path/to/restrictions.gdb
 
 Only the multi-combination networks the app checks are kept: 23 m and 25/26 m
 B-doubles, type 1 and type 2 road trains, and the "no road trains or B-doubles" roads.
@@ -69,7 +71,31 @@ def queensland_outline():
     return [encode(np.asarray(p.exterior.coords)) for p in polys]
 
 
-def main(gdb: str):
+def restrictions(gdb: str):
+    codes = ",".join(f"'{c}'" for c in LEVELS)
+    df = pyogrio.read_dataframe(gdb, where=f"route_impact IN ({codes})")
+    types: list[str] = []
+    texts: list[str] = []
+    points: list[list] = []
+    seen = set()
+    for kind, impact, desc, geom in zip(df["restr_type"], df["route_impact"], df["restr_desc"], df.geometry):
+        text = " ".join(desc.split()) if isinstance(desc, str) else ""
+        if not text or geom is None or geom.is_empty:
+            continue
+        lat, lon = round(geom.y, 5), round(geom.x, 5)
+        key = (lat, lon, impact, text)
+        if key in seen:
+            continue
+        seen.add(key)
+        if kind not in types:
+            types.append(kind)
+        if text not in texts:
+            texts.append(text)
+        points.append([lat, lon, LEVELS[impact], types.index(kind), texts.index(text)])
+    return {"types": types, "texts": texts, "points": points}
+
+
+def main(gdb: str, restrictions_gdb: str):
     codes = ",".join(f"'{c}'" for c in LEVELS)
     df = pyogrio.read_dataframe(gdb, columns=["route_code"], where=f"route_code IN ({codes})")
     # GDA94 and WGS84 differ by under 2 m, well inside the matching distance.
@@ -97,15 +123,18 @@ def main(gdb: str):
         "note": "Static since 5 April 2024. The NHVR National Network Map is the current source.",
         "levels": {code: level for code, level in LEVELS.items()},
         "segments": {str(level): segs for level, segs in sorted(by_level.items())},
+        "restrictions": restrictions(restrictions_gdb),
         "queensland": queensland_outline(),
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, separators=(",", ":")))
     counts = {k: len(v) for k, v in data["segments"].items()}
     print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.2f} MB), segments by level: {counts}")
+    r = data["restrictions"]
+    print(f"restrictions: {len(r['points'])} points, {len(r['texts'])} distinct texts")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 3:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2])

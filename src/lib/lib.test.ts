@@ -332,6 +332,22 @@ describe('queensland network', () => {
     assert.equal(stretchLines(best.route, best.check!).length, best.check!.stretches.length);
   });
 
+  it('lists the gazetted conditions a B-double meets, in driving order', () => {
+    const route = parseRoutes(load('./fixtures/bdouble-brisbane-toowoomba.json'))[2];
+    const { restrictions } = checkRoute(net, route, 2);
+    assert.ok(restrictions.length > 0);
+    assert.ok(restrictions.every((r, i) => i === 0 || r.alongM >= restrictions[i - 1].alongM));
+    assert.ok(restrictions.every((r) => r.text && r.text !== 'nan'));
+    assert.equal(new Set(restrictions.map((r) => r.text)).size, restrictions.length);
+    const curfew = restrictions.find((r) => r.kind === 'time');
+    assert.match(curfew?.text ?? '', /Centenary Hwy.*3:00pm to 6:00pm/);
+  });
+
+  it('leaves out B-double conditions for a road train, which cannot use those roads', () => {
+    const route = parseRoutes(load('./fixtures/bdouble-brisbane-toowoomba.json'))[2];
+    assert.deepEqual(checkRoute(net, route, 3).restrictions, []);
+  });
+
   it('only checks the Queensland part of a trip into New South Wales', () => {
     const [route] = parseRoutes(load('./fixtures/bdouble-goondiwindi-moree.json'));
     const check = checkRoute(net, route, 2);
