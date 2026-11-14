@@ -1,6 +1,40 @@
 {
-  "plugins": [
-    "expo-router",
-    "expo-status-bar"
-  ]
+  "expo": {
+    "name": "Truckie GPS",
+    "slug": "truckie-gps",
+    "scheme": "truckiegps",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#101317",
+    "ios": {
+      "bundleIdentifier": "au.truckiegps.app",
+      "supportsTablet": true,
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
+    },
+    "android": {
+      "package": "au.truckiegps.app",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "web": {
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Truckie GPS uses your location for turn-by-turn truck navigation."
+        }
+      ],
+      "expo-font"
+    ]
+  }
 }

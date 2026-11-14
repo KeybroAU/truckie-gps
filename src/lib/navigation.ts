@@ -17,6 +17,8 @@ export type TrackerState = {
 
 export type Progress = {
   snapped: LatLon;
+  /** Metres from the route start to the snapped position. */
+  alongM: number;
   onRoute: boolean;
   offsetM: number;
   nextIndex: number;
@@ -142,6 +144,7 @@ export function track(route: Route, state: TrackerState, fix: Fix): TrackResult 
     },
     progress: {
       snapped: onRoute ? snap.point : fix,
+      alongM: along,
       onRoute,
       offsetM: snap.offsetM,
       nextIndex,
