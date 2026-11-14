@@ -1,4 +1,5 @@
 import type { LatLon } from './geo.ts';
+import { withTimeout } from './net.ts';
 
 export type Place = LatLon & {
   id: string;
@@ -52,9 +53,17 @@ export async function searchPlaces(query: string, near?: LatLon | null, signal?:
     params.set('lat', near.lat.toFixed(5));
     params.set('lon', near.lon.toFixed(5));
   }
-  const res = await fetch(`${PHOTON_URL}?${params}`, { signal });
-  if (!res.ok) throw new Error(`Search failed (${res.status})`);
-  return parsePhoton(await res.json());
+  const attempt = withTimeout(10_000, signal);
+  try {
+    const res = await fetch(`${PHOTON_URL}?${params}`, { signal: attempt.signal });
+    if (!res.ok) throw new Error(`Search failed (${res.status})`);
+    return parsePhoton(await res.json());
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new Error(`Search failed: ${(e as Error).message}`);
+  } finally {
+    attempt.clear();
+  }
 }
 
 export type Poi = LatLon & {
@@ -122,22 +131,33 @@ export function parseOverpass(json: { elements?: OverpassElement[] }): Poi[] {
   return out;
 }
 
-export async function findTruckStops(center: LatLon, radiusM = 40_000, signal?: AbortSignal): Promise<Poi[]> {
+/** Public Overpass servers are often busy; give up on one quickly and try the next. */
+const OVERPASS_TIMEOUT_MS = 12_000;
+
+export async function findTruckStops(
+  center: LatLon,
+  radiusM = 40_000,
+  signal?: AbortSignal,
+  timeoutMs = OVERPASS_TIMEOUT_MS,
+): Promise<Poi[]> {
   const body = `data=${encodeURIComponent(overpassQuery(center, radiusM))}`;
   let lastError: unknown = null;
   for (const url of OVERPASS_URLS) {
+    const attempt = withTimeout(timeoutMs, signal);
     try {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
-        signal,
+        signal: attempt.signal,
       });
       if (!res.ok) throw new Error(`Overpass ${res.status}`);
       return parseOverpass(await res.json());
     } catch (e) {
-      if ((e as Error).name === 'AbortError') throw e;
+      if (signal?.aborted) throw e;
       lastError = e;
+    } finally {
+      attempt.clear();
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Could not load rest areas');

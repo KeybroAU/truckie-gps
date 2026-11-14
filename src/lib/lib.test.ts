@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { formatHm, pruneLog, summarise as fatigue, toIntervals, type LogEntry } from './fatigue.ts';
 import { decodePolyline, distanceM, formatDistance, pointAlong, snapToLine, cumulativeDistances } from './geo.ts';
 import { initialTracker, spokenDistance, track } from './navigation.ts';
-import { parseOverpass, parsePhoton } from './places.ts';
+import { findTruckStops, parseOverpass, parsePhoton } from './places.ts';
 import { buildRouteRequest, parseRoute, RouteError } from './routing.ts';
 import { DEFAULT_PROFILE, PRESETS, needsRavCheck, profileFromPreset, validateProfile } from './vehicle.ts';
 
@@ -262,5 +262,26 @@ describe('places', () => {
     assert.equal(pois.length, 2);
     assert.deepEqual([pois[0].kind, pois[0].name, pois[0].detail], ['rest', 'Hatton Vale', 'Toilets']);
     assert.deepEqual([pois[1].kind, pois[1].name, pois[1].detail], ['fuel', 'Ampol', 'Truck diesel · 24/7']);
+  });
+
+  it('moves on when an Overpass server hangs or fails', async () => {
+    const realFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      calls.push(url);
+      if (calls.length === 1) {
+        // Hangs until aborted.
+        return new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+      }
+      if (calls.length === 2) return Promise.resolve(new Response('busy', { status: 502 }));
+      return Promise.resolve(Response.json({ elements: [{ type: 'node', id: 9, lat: -27, lon: 152, tags: { highway: 'rest_area' } }] }));
+    }) as typeof fetch;
+    try {
+      const pois = await findTruckStops({ lat: -27, lon: 152 }, 1000, undefined, 50);
+      assert.equal(calls.length, 3);
+      assert.equal(pois[0].name, 'Rest area');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });

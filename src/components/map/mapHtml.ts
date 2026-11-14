@@ -106,6 +106,10 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
     queue = [];
     send({ type: 'ready' });
   });
+  // The base style references a few icons its sprite sheet does not include.
+  map.on('styleimagemissing', function (e) {
+    if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
+  });
   map.on('error', function (e) { send({ type: 'error', message: String(e && e.error && e.error.message || e) }); });
 
   map.on('dragstart', function (e) { if (e.originalEvent) send({ type: 'userpan' }); });

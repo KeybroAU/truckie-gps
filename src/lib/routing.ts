@@ -1,7 +1,9 @@
 import { type LatLon, cumulativeDistances, decodePolyline } from './geo.ts';
+import { withTimeout } from './net.ts';
 import type { VehicleProfile } from './vehicle.ts';
 
 export const VALHALLA_URL = 'https://valhalla1.openstreetmap.de/route';
+const ROUTE_TIMEOUT_MS = 30_000;
 
 export type Maneuver = {
   type: number;
@@ -161,23 +163,29 @@ export async function fetchRoute(
 ): Promise<Route> {
   const body = JSON.stringify(buildRouteRequest(stops, vehicle, opts.headingDeg));
   const doFetch = opts.fetchImpl ?? fetch;
+  const attempt = withTimeout(ROUTE_TIMEOUT_MS, opts.signal);
   let res: Response;
-  try {
-    res = await doFetch(VALHALLA_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-      signal: opts.signal,
-    });
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
-    throw new RouteError('Could not reach the routing server. Check your mobile signal.');
-  }
   let json: ValhallaResponse;
   try {
-    json = (await res.json()) as ValhallaResponse;
-  } catch {
-    throw new RouteError(`Routing server error (${res.status}).`);
+    try {
+      res = await doFetch(VALHALLA_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: attempt.signal,
+      });
+    } catch (e) {
+      if (opts.signal?.aborted) throw e;
+      throw new RouteError('Could not reach the routing server. Check your mobile signal.');
+    }
+    try {
+      json = (await res.json()) as ValhallaResponse;
+    } catch (e) {
+      if (opts.signal?.aborted) throw e;
+      throw new RouteError(`Routing server error (${res.status}).`);
+    }
+  } finally {
+    attempt.clear();
   }
   return parseRoute(json);
 }
