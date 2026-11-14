@@ -91,6 +91,11 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
     map.addLayer({ id: 'flags-line', type: 'line', source: 'flags',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': '${colors.danger}', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 4, 16, 11] } });
+    map.addSource('restrictions', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'restrictions-dot', type: 'circle', source: 'restrictions', minzoom: 8,
+      paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 3.5, 15, 7],
+        'circle-color': ['match', ['get', 'kind'], ['time', 'speed'], '${colors.warn}', '#d9dde3'],
+        'circle-stroke-color': '#101317', 'circle-stroke-width': 1.5 } });
     map.addSource('pois', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'pois-circle', type: 'circle', source: 'pois',
       paint: {
@@ -144,6 +149,14 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
           type: 'FeatureCollection',
           features: (cmd.lines || []).map(function (coords) {
             return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } };
+          })
+        });
+        break;
+      case 'restrictions':
+        map.getSource('restrictions').setData({
+          type: 'FeatureCollection',
+          features: (cmd.items || []).map(function (r) {
+            return { type: 'Feature', properties: { kind: r.kind }, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } };
           })
         });
         break;

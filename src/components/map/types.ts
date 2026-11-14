@@ -5,6 +5,8 @@ export type MapCommand =
   | { type: 'route'; coords: [number, number][] | null }
   /** Parts of the route that are off the vehicle's approved network. */
   | { type: 'flags'; lines: [number, number][][] }
+  /** Gazetted heavy vehicle conditions along the route. */
+  | { type: 'restrictions'; items: { lat: number; lon: number; kind: string }[] }
   | { type: 'fit'; bounds: [[number, number], [number, number]]; padding?: number | Record<'top' | 'bottom' | 'left' | 'right', number> }
   | { type: 'position'; lat: number; lon: number; bearing?: number; follow: boolean; zoom?: number; duration?: number }
   | { type: 'destination'; lat?: number; lon?: number }

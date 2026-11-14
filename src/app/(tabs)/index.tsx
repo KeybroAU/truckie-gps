@@ -8,6 +8,7 @@ import NavBanner from '@/components/drive/NavBanner';
 import NavBar from '@/components/drive/NavBar';
 import PoiCard from '@/components/drive/PoiCard';
 import RouteCard from '@/components/drive/RouteCard';
+import { SPOKEN_RESTRICTIONS } from '@/components/drive/restrictions';
 import SearchPanel, { type SearchField } from '@/components/drive/SearchPanel';
 import TruckMap from '@/components/map/TruckMap';
 import type { MapEvent, TruckMapHandle } from '@/components/map/types';
@@ -33,6 +34,7 @@ const DEMO_STEP_M = 100;
 const STOP_REACHED_M = 150;
 const REROUTE_GAP_MS = 10_000;
 const POI_REFRESH_M = 25_000;
+const NOTICE_AHEAD_M = 1500;
 
 export default function DriveScreen() {
   const insets = useSafeAreaInsets();
@@ -224,6 +226,13 @@ export default function DriveScreen() {
   }, [networkInfo, route, mapReady]);
   useEffect(() => {
     if (!mapReady) return;
+    mapRef.current?.send({
+      type: 'restrictions',
+      items: (networkInfo?.check.restrictions ?? []).map((r) => ({ lat: r.lat, lon: r.lon, kind: r.kind })),
+    });
+  }, [networkInfo, mapReady]);
+  useEffect(() => {
+    if (!mapReady) return;
     mapRef.current?.send({ type: 'destination', lat: destination?.lat, lon: destination?.lon });
   }, [destination, mapReady]);
   useEffect(() => {
@@ -313,6 +322,22 @@ export default function DriveScreen() {
       Promise.resolve(deactivateKeepAwake(KEEP_AWAKE_TAG)).catch(() => {});
     };
   }, [navigating, navigation]);
+
+  const notice = useMemo(() => {
+    if (!navigating || !progress?.onRoute || !networkInfo) return null;
+    const restriction = networkInfo.check.restrictions.find(
+      (r) => r.alongM >= progress.alongM - 30 && r.alongM - progress.alongM <= NOTICE_AHEAD_M,
+    );
+    return restriction ? { restriction, inM: Math.max(0, restriction.alongM - progress.alongM) } : null;
+  }, [navigating, progress, networkInfo]);
+
+  const noticesSpoken = useRef(new Set<string>());
+  useEffect(() => {
+    const line = notice && SPOKEN_RESTRICTIONS[notice.restriction.kind];
+    if (!line || !settings.voice || noticesSpoken.current.has(notice.restriction.text)) return;
+    noticesSpoken.current.add(notice.restriction.text);
+    speak(line);
+  }, [notice, settings.voice]);
 
   // Spoken fatigue warnings at 30 and 15 minutes, and when a limit is reached.
   const fatigueSpoken = useRef(new Set<string>());
@@ -410,6 +435,7 @@ export default function DriveScreen() {
     if (!route) return;
     trackerRef.current = initialTracker();
     fatigueSpoken.current.clear();
+    noticesSpoken.current.clear();
     setProgress(null);
     setArrived(false);
     setSelectedPoi(null);
@@ -459,7 +485,7 @@ export default function DriveScreen() {
 
       <View style={[styles.top, { paddingTop: insets.top + 8 }]} pointerEvents="box-none">
         {navigating ? (
-          <NavBanner progress={progress} arrived={arrived} rerouting={rerouting} />
+          <NavBanner progress={progress} arrived={arrived} rerouting={rerouting} notice={notice} />
         ) : (
           <SearchPanel
             start={start}

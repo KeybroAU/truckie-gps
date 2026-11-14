@@ -1,8 +1,10 @@
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Card, Pill } from '@/components/ui';
+import { RESTRICTION_ICONS } from '@/components/drive/restrictions';
+import { Button, Card, Icon, Pill } from '@/components/ui';
 import { formatClock, formatDistance, formatDuration } from '@/lib/geo';
-import { LEVEL_NAMES, type NetworkCheck } from '@/lib/network';
+import { LEVEL_NAMES, type NetworkCheck, type RouteRestriction } from '@/lib/network';
 import type { Route } from '@/lib/routing';
 import { colors } from '@/theme';
 
@@ -96,10 +98,44 @@ function NetworkSummary({ check, picked, routeM }: { check: NetworkCheck; picked
           {picked ? ' This is the alternative with the least distance off the network.' : ''}
         </Text>
       ) : null}
+      {check.restrictions.length ? <RestrictionList items={check.restrictions} /> : null}
       <Text style={styles.source}>
-        TMR gazetted routes, unchanged since April 2024.{partlyOutside ? ' Parts outside Queensland are not checked.' : ''} Confirm on
+        TMR gazetted routes and conditions, unchanged since April 2024.{partlyOutside ? ' Parts outside Queensland are not checked.' : ''} Confirm on
         the NHVR National Network Map.
       </Text>
+    </View>
+  );
+}
+
+function RestrictionList({ items }: { items: RouteRestriction[] }) {
+  const [open, setOpen] = useState(false);
+  const timed = items.some((r) => r.kind === 'time');
+  return (
+    <View style={styles.notes}>
+      <Pressable
+        onPress={() => setOpen(!open)}
+        style={styles.notesHeader}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+      >
+        <Icon name={timed ? 'clock-alert-outline' : 'information-outline'} size={18} color={colors.warn} />
+        <Text style={styles.notesTitle}>
+          {items.length} TMR {items.length === 1 ? 'condition' : 'conditions'} along this route
+          {timed ? ', including time limits' : ''}
+        </Text>
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />
+      </Pressable>
+      {open ? (
+        <ScrollView style={styles.notesList} nestedScrollEnabled>
+          {items.map((r) => (
+            <View key={`${r.alongM}-${r.text}`} style={styles.note}>
+              <Icon name={RESTRICTION_ICONS[r.kind]} size={18} color={r.kind === 'time' || r.kind === 'speed' ? colors.warn : colors.muted} />
+              <Text style={styles.noteKm}>{(r.alongM / 1000).toFixed(r.alongM < 10_000 ? 1 : 0)} km</Text>
+              <Text style={styles.noteText}>{r.text}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      ) : null}
     </View>
   );
 }
@@ -116,6 +152,13 @@ const styles = StyleSheet.create({
   network: { marginTop: 10, gap: 6, alignItems: 'flex-start' },
   networkText: { color: colors.text, fontSize: 13, lineHeight: 18 },
   source: { color: colors.muted, fontSize: 12, lineHeight: 16 },
+  notes: { alignSelf: 'stretch' },
+  notesHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, minHeight: 44 },
+  notesTitle: { color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 },
+  notesList: { maxHeight: 180 },
+  note: { flexDirection: 'row', gap: 8, paddingVertical: 5, alignItems: 'flex-start' },
+  noteKm: { color: colors.muted, fontSize: 12, width: 48, marginTop: 1, fontVariant: ['tabular-nums'] },
+  noteText: { color: colors.text, fontSize: 13, lineHeight: 18, flex: 1 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   hint: { color: colors.muted, fontSize: 13, marginTop: 8, textAlign: 'center' },
   errorTitle: { color: colors.danger, fontSize: 18, fontWeight: '800' },
