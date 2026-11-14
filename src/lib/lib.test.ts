@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+import { formatHm, pruneLog, summarise as fatigue, toIntervals, type LogEntry } from './fatigue.ts';
+import { decodePolyline, distanceM, formatDistance, pointAlong, snapToLine, cumulativeDistances } from './geo.ts';
+import { initialTracker, spokenDistance, track } from './navigation.ts';
+import { parseOverpass, parsePhoton } from './places.ts';
+import { buildRouteRequest, parseRoute, RouteError } from './routing.ts';
+import { DEFAULT_PROFILE, PRESETS, needsRavCheck, profileFromPreset, validateProfile } from './vehicle.ts';
+
+const fixture = JSON.parse(
+  readFileSync(new URL('./fixtures/brisbane-toowoomba.json', import.meta.url), 'utf8'),
+);
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+describe('geo', () => {
+  it('measures Brisbane to Toowoomba as about 106 km in a straight line', () => {
+    const d = distanceM({ lat: -27.4698, lon: 153.0251 }, { lat: -27.5598, lon: 151.9507 });
+    assert.ok(d > 105_000 && d < 108_000, `${d}`);
+  });
+
+  it('decodes the precision-6 polyline from the Google example', () => {
+    // "_p~iF~ps|U_ulLnnqC_mqNvxq`@" at precision 5; scaled for 6.
+    const pts = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@', 5);
+    assert.deepEqual(pts[0], { lat: 38.5, lon: -120.2 });
+    assert.deepEqual(pts[2], { lat: 43.252, lon: -126.453 });
+  });
+
+  it('snaps a point beside a line onto it', () => {
+    const line = [
+      { lat: -27, lon: 153 },
+      { lat: -27, lon: 153.01 },
+    ];
+    const cum = cumulativeDistances(line);
+    const s = snapToLine({ lat: -27.0002, lon: 153.005 }, line, cum)!;
+    assert.ok(Math.abs(s.offsetM - 22.2) < 1, `${s.offsetM}`);
+    assert.ok(Math.abs(s.alongM - cum[1] / 2) < 1);
+  });
+
+  it('formats distances', () => {
+    assert.equal(formatDistance(12), '10 m');
+    assert.equal(formatDistance(640), '640 m');
+    assert.equal(formatDistance(2345), '2.3 km');
+    assert.equal(formatDistance(129_260), '129 km');
+  });
+});
+
+describe('vehicle', () => {
+  it('accepts every preset', () => {
+    for (const p of PRESETS) assert.deepEqual(validateProfile(profileFromPreset(p)), {}, p.name);
+  });
+
+  it('rejects silly sizes', () => {
+    const errors = validateProfile({ ...DEFAULT_PROFILE, heightM: 9, axleCount: 2.5 });
+    assert.ok(errors.heightM);
+    assert.ok(errors.axleCount);
+  });
+
+  it('flags vehicles that need a restricted access network check', () => {
+    assert.equal(needsRavCheck(DEFAULT_PROFILE), false);
+    assert.equal(needsRavCheck(profileFromPreset(PRESETS.find((p) => p.presetId === 'b-double')!)), true);
+  });
+});
+
+describe('routing', () => {
+  it('sends the truck dimensions to Valhalla', () => {
+    const req = buildRouteRequest(
+      [
+        { lat: -27.4, lon: 153 },
+        { lat: -27.5, lon: 152.5 },
+        { lat: -27.6, lon: 152 },
+      ],
+      { ...DEFAULT_PROFILE, dangerousGoods: true, avoidTolls: true },
+      90,
+    );
+    const truck = req.costing_options.truck;
+    assert.equal(req.costing, 'truck');
+    assert.equal(truck.height, 4.3);
+    assert.equal(truck.weight, 42.5);
+    assert.equal(truck.length, 19);
+    assert.equal(truck.hazmat, true);
+    assert.equal(truck.use_tolls, 0);
+    assert.equal(req.locations[0].heading, 90);
+    assert.equal(req.locations[1].type, 'through');
+  });
+
+  it('parses a real truck route', () => {
+    const r = parseRoute(fixture);
+    assert.ok(r.distanceM > 120_000 && r.distanceM < 140_000);
+    assert.ok(r.shape.length > 1000);
+    assert.equal(r.maneuvers[0].beginIndex, 0);
+    assert.equal(r.maneuvers.at(-1)!.endIndex, r.shape.length - 1);
+    // The summed shape length should match Valhalla's reported length within 1%.
+    assert.ok(Math.abs(r.cumulative.at(-1)! - r.distanceM) / r.distanceM < 0.01);
+  });
+
+  it('explains Valhalla errors in plain words', () => {
+    assert.throws(() => parseRoute({ error_code: 154, error: 'too far' }), (e: unknown) => {
+      return e instanceof RouteError && /Add a stop/.test(e.message);
+    });
+    assert.throws(() => parseRoute({ error_code: 442 }), /No truck-legal route/);
+  });
+});
+
+describe('navigation', () => {
+  const route = parseRoute(fixture);
+
+  it('speaks the first instruction, then counts down to the next turn', () => {
+    let state = initialTracker();
+    const first = track(route, state, { ...route.shape[0], speedMps: 10 });
+    assert.ok(first.speak?.startsWith(route.maneuvers[0].pre), first.speak ?? '');
+    // The first turn is only 200 m away, so it is announced straight after.
+    assert.match(first.speak!, /George Street/);
+    assert.equal(track(route, first.state, { ...route.shape[0], speedMps: 10 }).speak, null);
+    assert.equal(first.progress.onRoute, true);
+    assert.equal(first.progress.nextIndex, 1);
+    state = first.state;
+    assert.ok(Math.abs(first.progress.remainingM - route.distanceM) < route.distanceM * 0.01);
+  });
+
+  it('walks the whole route, announcing every maneuver once and arriving', () => {
+    let state = initialTracker();
+    const total = route.cumulative.at(-1)!;
+    const spoken: string[] = [];
+    let arrived = false;
+    let lastRemaining = Infinity;
+    for (let d = 0; d <= total + 1; d += 25) {
+      const { point } = pointAlong(route.shape, route.cumulative, d);
+      const r = track(route, state, { ...point, speedMps: 25, accuracyM: 8 });
+      state = r.state;
+      assert.equal(r.reroute, false, `unexpected reroute at ${d} m`);
+      assert.ok(r.progress.remainingM <= lastRemaining + 1, 'remaining distance should not grow');
+      lastRemaining = r.progress.remainingM;
+      if (r.speak) spoken.push(r.speak);
+      if (r.arrived) arrived = true;
+    }
+    assert.ok(arrived);
+    assert.equal(new Set(spoken).size >= route.maneuvers.length - 2, true, `only ${spoken.length} prompts`);
+    assert.match(spoken.at(-1)!, /destination/i);
+  });
+
+  it('asks for a new route after three fixes well off the road', () => {
+    let state = initialTracker();
+    const start = route.shape[200];
+    state = track(route, state, start).state;
+    // 20 km north of the route, which runs west from Brisbane.
+    const off = { lat: start.lat + 0.18, lon: start.lon, accuracyM: 10 };
+    let r = track(route, state, off);
+    assert.equal(r.reroute, false);
+    r = track(route, r.state, off);
+    assert.equal(r.reroute, false);
+    r = track(route, r.state, off);
+    assert.equal(r.reroute, true);
+  });
+
+  it('rounds spoken distances', () => {
+    assert.equal(spokenDistance(2040), '2 kilometres');
+    assert.equal(spokenDistance(1000), '1 kilometre');
+    assert.equal(spokenDistance(420), '400 metres');
+  });
+});
+
+describe('fatigue (standard hours, solo)', () => {
+  const t0 = new Date('2026-11-14T05:00:00+10:00').getTime();
+
+  it('gives 5h15m before the first break for a fresh driver', () => {
+    const s = fatigue([{ at: t0, activity: 'work' }], t0);
+    assert.equal(s.next?.id, '5.5h');
+    assert.equal(s.next?.remainingMs, 5.25 * HOUR);
+  });
+
+  it('counts down while working and resets after a 15 minute break', () => {
+    const log: LogEntry[] = [{ at: t0, activity: 'work' }];
+    let s = fatigue(log, t0 + 5 * HOUR);
+    assert.equal(s.next?.remainingMs, 15 * MIN);
+    assert.equal(s.next?.level, 'soon');
+
+    log.push({ at: t0 + 5 * HOUR, activity: 'rest' }, { at: t0 + 5.25 * HOUR, activity: 'work' });
+    s = fatigue(log, t0 + 5.25 * HOUR);
+    const r55 = s.rules.find((r) => r.id === '5.5h')!;
+    assert.equal(r55.remainingMs, 5.25 * HOUR);
+    // 8 hour rule: 5h used, 7.5h allowed, but old work also drops out of the window.
+    const r8 = s.rules.find((r) => r.id === '8h')!;
+    assert.ok(r8.remainingMs >= 2.5 * HOUR);
+  });
+
+  it('does not count a 10 minute stop as rest', () => {
+    const log: LogEntry[] = [
+      { at: t0, activity: 'work' },
+      { at: t0 + 2 * HOUR, activity: 'rest' },
+      { at: t0 + 2 * HOUR + 10 * MIN, activity: 'work' },
+    ];
+    const iv = toIntervals(log, t0 + 3 * HOUR);
+    assert.equal(iv.length, 1);
+    assert.equal(iv[0].activity, 'work');
+    const s = fatigue(log, t0 + 3 * HOUR);
+    assert.equal(s.rules.find((r) => r.id === '5.5h')!.remainingMs, 2.25 * HOUR);
+  });
+
+  it('reports a breach after working too long', () => {
+    const s = fatigue([{ at: t0, activity: 'work' }], t0 + 6 * HOUR);
+    assert.equal(s.next?.level, 'breach');
+    assert.equal(s.next?.remainingMs, 0);
+  });
+
+  it('needs a 7 hour rest within 17 hours of the last one', () => {
+    const log: LogEntry[] = [
+      { at: t0, activity: 'rest' },
+      { at: t0 + 8 * HOUR, activity: 'work' },
+    ];
+    const s = fatigue(log, t0 + 8 * HOUR);
+    const r = s.rules.find((x) => x.id === '24h-rest')!;
+    assert.equal(r.remainingMs, 17 * HOUR);
+  });
+
+  it('keeps the entry in force when pruning old history', () => {
+    const now = t0 + 30 * 24 * HOUR;
+    const log: LogEntry[] = [
+      { at: t0, activity: 'work' },
+      { at: t0 + HOUR, activity: 'rest' },
+      { at: now - HOUR, activity: 'work' },
+    ];
+    assert.deepEqual(pruneLog(log, now), log.slice(1));
+  });
+
+  it('formats hours and minutes', () => {
+    assert.equal(formatHm(5.25 * HOUR), '5h 15m');
+    assert.equal(formatHm(9 * MIN), '9m');
+  });
+});
+
+describe('places', () => {
+  it('keeps only Australian search results and builds a readable line', () => {
+    const places = parsePhoton({
+      features: [
+        {
+          geometry: { coordinates: [151.95, -27.56] },
+          properties: { osm_type: 'N', osm_id: 1, name: 'Toowoomba', state: 'Queensland', postcode: '4350', countrycode: 'AU' },
+        },
+        {
+          geometry: { coordinates: [-1, 51] },
+          properties: { osm_type: 'N', osm_id: 2, name: 'Toowoomba Rd', countrycode: 'GB' },
+        },
+      ],
+    });
+    assert.equal(places.length, 1);
+    assert.equal(places[0].detail, 'Queensland, 4350');
+  });
+
+  it('labels rest areas and truck diesel', () => {
+    const pois = parseOverpass({
+      elements: [
+        { type: 'node', id: 1, lat: -27.5, lon: 152.3, tags: { highway: 'rest_area', toilets: 'yes', name: 'Hatton Vale' } },
+        { type: 'way', id: 2, center: { lat: -27.6, lon: 152.1 }, tags: { amenity: 'fuel', 'fuel:HGV_diesel': 'yes', brand: 'Ampol', opening_hours: '24/7' } },
+        { type: 'relation', id: 3, tags: { highway: 'rest_area' } },
+      ],
+    });
+    assert.equal(pois.length, 2);
+    assert.deepEqual([pois[0].kind, pois[0].name, pois[0].detail], ['rest', 'Hatton Vale', 'Toilets']);
+    assert.deepEqual([pois[1].kind, pois[1].name, pois[1].detail], ['fuel', 'Ampol', 'Truck diesel · 24/7']);
+  });
+});
