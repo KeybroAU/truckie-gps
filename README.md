@@ -7,8 +7,8 @@ It routes for your actual rig: height, width, length, gross mass, axle load and 
 ## Features
 
 - **Truck routing.** Routes avoid roads with mapped height, width, length, weight and axle-load limits, and roads closed to dangerous goods. Options to avoid tolls, ferries and unsealed roads. Prefers highways over minor streets.
-- **Vehicle presets.** Medium rigid, heavy rigid, semi-trailer, 4.6 m high semi, B-double, and type 1 and type 2 road trains, all editable.
-- **Queensland B-double and road train networks.** For combinations over 19 m, routes in Queensland are checked against TMR's gazetted heavy vehicle routes. The app asks for alternative routes, picks the one with the least distance off the network for your combination, and draws any off-network stretches in red with their street names. Elsewhere, combinations over 19 m, 4.3 m high, 2.5 m wide or 42.5 t get a reminder to check state network maps.
+- **Truck profiles.** Save each truck you drive with its own name, type (rigid, truck and dog, semi-trailer, B-double, type 1 or type 2 road train), length, width, height, mass, axles and load, and switch between them. Choosing a type fills in typical figures to edit. The route is planned for the truck in use: it avoids roads signed below its size and mass, keeps longer combinations to highways and main roads more strongly, and in Queensland keeps to the network for its type and length. The Vehicle tab explains what the route will do for that truck and flags sizes that need a permit.
+- **Queensland B-double and road train networks.** For B-doubles, road trains and other combinations over 19 m, routes in Queensland are checked against TMR's gazetted heavy vehicle routes. The app asks for alternative routes, picks the one with the least distance off the network for your combination, and draws any off-network stretches in red with their street names. Elsewhere, combinations over 19 m, 4.3 m high, 2.5 m wide or 42.5 t get a reminder to check state network maps.
 
 - **Queensland route conditions.** The same check lists TMR's gazetted conditions along the route, such as curfews, school-time bans, speed limits, turn bans and "no thoroughfare" sections, marks them on the map, and shows the next one under the navigation banner from 1.5 km away. Time and speed conditions are also spoken.
 - **Turn-by-turn navigation.** Spoken prompts start 2 km out at highway speed, then again just before the turn, with a "then" prompt for turns close together. Off-route detection and automatic rerouting. The screen stays on while navigating.
@@ -77,7 +77,7 @@ python scripts/build_qld_network.py path/to/routes.gdb path/to/restrictions.gdb
 
 Queensland heavy vehicle routes © The State of Queensland (Department of Transport and Main Roads) 2025, [CC BY 3.0 AU](https://creativecommons.org/licenses/by/3.0/au/). Queensland boundary © Australian Bureau of Statistics, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-The vehicle profile, fatigue log and voice setting are saved on the phone.
+Truck profiles, the fatigue log and the voice setting are saved on the phone.
 
 None of these services need an API key. The public Valhalla, Photon and Overpass servers are free community services with fair-use limits, so a production app with many drivers should run its own Valhalla server (or use a paid one) and change `VALHALLA_URL` in `src/lib/routing.ts`. A self-hosted server also removes the public server's 1,500 km route limit. Until then, add a stop part way for trips longer than that, such as Brisbane to Perth.
 

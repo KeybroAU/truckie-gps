@@ -9,7 +9,15 @@ import { initialTracker, spokenDistance, track } from './navigation.ts';
 import { findTruckStops, parseOverpass, parsePhoton } from './places.ts';
 import { buildNetwork, checkRoute, inQueensland, pickRoute, requiredLevel, stretchLines } from './network.ts';
 import { buildRouteRequest, parseRoute, parseRoutes, RouteError } from './routing.ts';
-import { DEFAULT_PROFILE, PRESETS, needsRavCheck, profileFromPreset, validateProfile } from './vehicle.ts';
+import {
+  DEFAULT_PROFILE,
+  TRUCK_TYPES,
+  accessNotes,
+  needsRavCheck,
+  normaliseProfile,
+  profileForType,
+  validateProfile,
+} from './vehicle.ts';
 
 const fixture = JSON.parse(
   readFileSync(new URL('./fixtures/brisbane-toowoomba.json', import.meta.url), 'utf8'),
@@ -51,8 +59,38 @@ describe('geo', () => {
 });
 
 describe('vehicle', () => {
-  it('accepts every preset', () => {
-    for (const p of PRESETS) assert.deepEqual(validateProfile(profileFromPreset(p)), {}, p.name);
+  it('accepts the typical figures for every truck type', () => {
+    for (const t of TRUCK_TYPES) assert.deepEqual(validateProfile(profileForType(t.type)), {}, t.label);
+  });
+
+  it('keeps the name, id and load settings when the type changes', () => {
+    const mine = { ...profileForType('semi'), name: 'Old Kenworth', dangerousGoods: true, avoidTolls: true };
+    const next = profileForType('b-double', mine);
+    assert.equal(next.id, mine.id);
+    assert.equal(next.name, 'Old Kenworth');
+    assert.equal(next.type, 'b-double');
+    assert.equal(next.lengthM, 26);
+    assert.equal(next.dangerousGoods, true);
+    assert.equal(next.avoidTolls, true);
+  });
+
+  it('upgrades a vehicle saved before trucks had a type', () => {
+    const old = { presetId: 'custom', name: 'Custom', heightM: 4.6, widthM: 2.5, lengthM: 25, massT: 60 };
+    const v = normaliseProfile(old);
+    assert.equal(v.type, 'b-double');
+    assert.equal(v.name, 'B-double');
+    assert.equal(v.heightM, 4.6);
+    assert.ok(v.id);
+    assert.ok(!('presetId' in v));
+    assert.equal(normaliseProfile({ presetId: 'semi-high', lengthM: 19, heightM: 4.6 }).type, 'semi');
+  });
+
+  it('explains sizes that general access does not cover', () => {
+    assert.deepEqual(accessNotes(DEFAULT_PROFILE), []);
+    const long = accessNotes({ ...profileForType('b-double'), lengthM: 30 });
+    assert.match(long[0], /longer than a standard b-double/);
+    assert.ok(accessNotes({ ...DEFAULT_PROFILE, heightM: 4.6 }).some((n) => /4\.6 m high/.test(n)));
+    assert.ok(accessNotes({ ...DEFAULT_PROFILE, widthM: 3 }).some((n) => /over-dimension/.test(n)));
   });
 
   it('rejects silly sizes', () => {
@@ -63,7 +101,8 @@ describe('vehicle', () => {
 
   it('flags vehicles that need a restricted access network check', () => {
     assert.equal(needsRavCheck(DEFAULT_PROFILE), false);
-    assert.equal(needsRavCheck(profileFromPreset(PRESETS.find((p) => p.presetId === 'b-double')!)), true);
+    assert.equal(needsRavCheck(profileForType('b-double')), true);
+    assert.equal(needsRavCheck({ ...profileForType('road-train-1'), lengthM: 19 }), true);
   });
 });
 
@@ -87,6 +126,7 @@ describe('routing', () => {
     assert.equal(truck.use_tolls, 0);
     assert.equal(req.locations[0].heading, 90);
     assert.equal(req.locations[1].type, 'through');
+    assert.equal(truck.low_class_penalty, 60);
   });
 
   it('parses a real truck route', () => {
@@ -97,6 +137,18 @@ describe('routing', () => {
     assert.equal(r.maneuvers.at(-1)!.endIndex, r.shape.length - 1);
     // The summed shape length should match Valhalla's reported length within 1%.
     assert.ok(Math.abs(r.cumulative.at(-1)! - r.distanceM) / r.distanceM < 0.01);
+  });
+
+  it('keeps longer combinations off minor roads more strongly', () => {
+    const stops = [
+      { lat: -27.4, lon: 153 },
+      { lat: -27.6, lon: 152 },
+    ];
+    const penalty = (type: Parameters<typeof profileForType>[0]) =>
+      buildRouteRequest(stops, profileForType(type)).costing_options.truck.low_class_penalty;
+    assert.ok(penalty('rigid') < penalty('semi'));
+    assert.ok(penalty('semi') < penalty('b-double'));
+    assert.ok(penalty('b-double') < penalty('road-train-2'));
   });
 
   it('explains Valhalla errors in plain words', () => {
@@ -295,6 +347,17 @@ describe('queensland network', () => {
   const load = (name: string) => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
   const net = buildNetwork(load('../data/qld-hv-network.json'));
 
+  it('picks the network from the truck type, then from length when it is longer than its type allows', () => {
+    assert.equal(requiredLevel(profileForType('rigid')), null);
+    assert.equal(requiredLevel(profileForType('truck-and-dog')), null);
+    assert.equal(requiredLevel({ ...profileForType('b-double'), lengthM: 23 }), 1);
+    assert.equal(requiredLevel(profileForType('b-double')), 2);
+    assert.equal(requiredLevel({ ...profileForType('road-train-1'), lengthM: 25 }), 3);
+    assert.equal(requiredLevel(profileForType('road-train-2')), 4);
+    assert.equal(requiredLevel({ ...profileForType('road-train-2'), lengthM: 30 }), 4);
+    assert.equal(requiredLevel({ ...profileForType('b-double'), lengthM: 30 }), 3);
+  });
+
   it('maps vehicle length to the network it needs', () => {
     assert.equal(requiredLevel(DEFAULT_PROFILE), null);
     assert.equal(requiredLevel({ lengthM: 23 }), 1);
@@ -346,6 +409,17 @@ describe('queensland network', () => {
   it('leaves out B-double conditions for a road train, which cannot use those roads', () => {
     const route = parseRoutes(load('./fixtures/bdouble-brisbane-toowoomba.json'))[2];
     assert.deepEqual(checkRoute(net, route, 3).restrictions, []);
+  });
+
+  it('does not call most of a trip "start or end" access', () => {
+    const route = parseRoutes(load('./fixtures/bdouble-brisbane-toowoomba.json'))[1];
+    const check = checkRoute(net, route, 3);
+    assert.ok(check.offM > check.checkedM / 2);
+    const long = check.stretches.filter((s) => s.toM - s.fromM > route.distanceM * 0.15);
+    assert.ok(long.length > 0);
+    assert.ok(long.every((s) => !s.atEnd));
+    const bdouble = checkRoute(net, route, 2);
+    assert.ok(bdouble.stretches.every((s) => s.atEnd));
   });
 
   it('only checks the Queensland part of a trip into New South Wales', () => {

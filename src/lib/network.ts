@@ -47,14 +47,31 @@ export const LEVEL_NAMES: Record<number, string> = {
   5: 'over 53.5 m',
 };
 
-/** The network a vehicle needs, or null when it has general access by length. */
-export function requiredLevel(v: Pick<VehicleProfile, 'lengthM'>): number | null {
-  if (v.lengthM <= 19) return null;
-  if (v.lengthM <= 23) return 1;
-  if (v.lengthM <= 26) return 2;
-  if (v.lengthM <= 36.5) return 3;
-  if (v.lengthM <= 53.5) return 4;
+function levelForLength(lengthM: number): number | null {
+  if (lengthM <= 19) return null;
+  if (lengthM <= 23) return 1;
+  if (lengthM <= 26) return 2;
+  if (lengthM <= 36.5) return 3;
+  if (lengthM <= 53.5) return 4;
   return 5;
+}
+
+const TYPE_LEVELS: Partial<Record<VehicleProfile['type'], (lengthM: number) => number>> = {
+  'b-double': (lengthM) => (lengthM <= 23 ? 1 : 2),
+  // A short road train is still a road train and must stay on road train routes.
+  'road-train-1': () => 3,
+  'road-train-2': () => 4,
+};
+
+/**
+ * The network a vehicle needs, or null when it has general access. The truck type sets
+ * the network, and a combination longer than its type allows needs the network for its length.
+ */
+export function requiredLevel(v: Pick<VehicleProfile, 'lengthM'> & Partial<Pick<VehicleProfile, 'type'>>): number | null {
+  const byLength = levelForLength(v.lengthM);
+  const byType = v.type ? TYPE_LEVELS[v.type]?.(v.lengthM) : undefined;
+  if (byType === undefined) return byLength;
+  return byLength === null ? byType : Math.max(byType, byLength);
 }
 
 const CELL_DEG = 0.01;
@@ -251,7 +268,10 @@ export type Stretch = {
   toM: number;
   kind: 'off' | 'prohibited';
   streets: string[];
-  /** Within the first or last 2 km, where depot access often needs its own approval. */
+  /**
+   * Starts or ends within 2 km of the trip's ends and covers only a small part of it:
+   * local access to a depot or yard, which often needs its own approval.
+   */
   atEnd: boolean;
 };
 
@@ -275,6 +295,8 @@ const MIN_STRETCH_M = 120;
 /** A short on-network gap is usually the route crossing a network road. */
 const MERGE_GAP_M = 100;
 const END_ZONE_M = 2000;
+/** An end stretch longer than this share of the trip is the route itself, not local access. */
+const END_SHARE = 0.15;
 const WATER_GAP_M = 2000;
 /** Most restriction points sit at junctions; a route crossing that road is not using it. */
 const AXIS_TOLERANCE_DEG = 30;
@@ -366,7 +388,8 @@ export function checkRoute(net: Network, route: Route, level: number): NetworkCh
     .map((s) => ({
       ...s,
       streets: streetsBetween(route, s.fromM, s.toM),
-      atEnd: s.fromM < END_ZONE_M || s.toM > total - END_ZONE_M,
+      atEnd:
+        (s.fromM < END_ZONE_M || s.toM > total - END_ZONE_M) && s.toM - s.fromM <= Math.max(END_ZONE_M, total * END_SHARE),
     }));
   const restrictions: RouteRestriction[] = [];
   const texts = new Set<string>();

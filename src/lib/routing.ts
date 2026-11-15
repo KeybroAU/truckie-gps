@@ -1,6 +1,6 @@
 import { type LatLon, cumulativeDistances, decodePolyline } from './geo.ts';
 import { withTimeout } from './net.ts';
-import type { VehicleProfile } from './vehicle.ts';
+import { lowClassPenalty, type VehicleProfile } from './vehicle.ts';
 
 export const VALHALLA_URL = 'https://valhalla1.openstreetmap.de/route';
 const ROUTE_TIMEOUT_MS = 30_000;
@@ -59,7 +59,7 @@ export function buildRouteRequest(stops: LatLon[], vehicle: VehicleProfile, head
         exclude_unpaved: vehicle.avoidUnsealed,
         // Prefer highways and keep big rigs off minor streets where possible.
         use_highways: 1,
-        low_class_penalty: 60,
+        low_class_penalty: lowClassPenalty(vehicle),
       },
     },
     directions_options: { units: 'kilometers', language: 'en-US' },

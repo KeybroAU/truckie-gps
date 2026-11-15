@@ -2,9 +2,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { type Activity, type LogEntry, pruneLog } from '@/lib/fatigue';
-import { DEFAULT_PROFILE, type VehicleProfile } from '@/lib/vehicle';
+import { DEFAULT_PROFILE, normaliseProfile, type VehicleProfile } from '@/lib/vehicle';
 
-const VEHICLE_KEY = 'truckgps.vehicle.v1';
+/** Single vehicle saved by earlier versions; read once and moved into the truck list. */
+const OLD_VEHICLE_KEY = 'truckgps.vehicle.v1';
+const TRUCKS_KEY = 'truckgps.trucks.v2';
 const FATIGUE_KEY = 'truckgps.fatigue.v1';
 const SETTINGS_KEY = 'truckgps.settings.v1';
 
@@ -12,8 +14,13 @@ export type Settings = { voice: boolean };
 
 type AppState = {
   loaded: boolean;
+  /** The truck routes are planned for. */
   vehicle: VehicleProfile;
-  setVehicle: (v: VehicleProfile) => void;
+  trucks: VehicleProfile[];
+  /** Adds or updates a truck and makes it the active one. */
+  saveTruck: (v: VehicleProfile) => void;
+  selectTruck: (id: string) => void;
+  deleteTruck: (id: string) => void;
   fatigueLog: LogEntry[];
   logActivity: (activity: Activity, at?: number) => void;
   clearFatigue: () => void;
@@ -32,34 +39,76 @@ async function load<T>(key: string, fallback: T): Promise<T> {
   }
 }
 
+type StoredTrucks = { trucks: VehicleProfile[]; activeId: string };
+
+async function loadTrucks(): Promise<StoredTrucks> {
+  const stored = await load<{ trucks: Partial<VehicleProfile>[]; activeId: string }>(TRUCKS_KEY, { trucks: [], activeId: '' });
+  let trucks = stored.trucks.map(normaliseProfile);
+  if (!trucks.length) {
+    const old = await load<Partial<VehicleProfile> | null>(OLD_VEHICLE_KEY, null);
+    trucks = [old ? normaliseProfile(old) : DEFAULT_PROFILE];
+  }
+  const activeId = trucks.some((t) => t.id === stored.activeId) ? stored.activeId : trucks[0].id;
+  return { trucks, activeId };
+}
+
 function save(key: string, value: unknown) {
   AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {});
 }
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
-  const [vehicle, setVehicleState] = useState<VehicleProfile>(DEFAULT_PROFILE);
+  const [garage, setGarage] = useState<StoredTrucks>({ trucks: [DEFAULT_PROFILE], activeId: DEFAULT_PROFILE.id });
   const [fatigueLog, setFatigueLog] = useState<LogEntry[]>([]);
   const [settings, setSettingsState] = useState<Settings>({ voice: true });
 
   useEffect(() => {
     (async () => {
       const [v, f, s] = await Promise.all([
-        load(VEHICLE_KEY, DEFAULT_PROFILE),
+        loadTrucks(),
         load<{ log: LogEntry[] }>(FATIGUE_KEY, { log: [] }),
         load<Settings>(SETTINGS_KEY, { voice: true }),
       ]);
-      setVehicleState(v);
+      setGarage(v);
       setFatigueLog(pruneLog(f.log, Date.now()));
       setSettingsState(s);
       setLoaded(true);
     })();
   }, []);
 
-  const setVehicle = useCallback((v: VehicleProfile) => {
-    setVehicleState(v);
-    save(VEHICLE_KEY, v);
+  const updateGarage = useCallback((change: (g: StoredTrucks) => StoredTrucks) => {
+    setGarage((prev) => {
+      const next = change(prev);
+      save(TRUCKS_KEY, next);
+      return next;
+    });
   }, []);
+
+  const saveTruck = useCallback(
+    (v: VehicleProfile) =>
+      updateGarage((g) => ({
+        trucks: g.trucks.some((t) => t.id === v.id) ? g.trucks.map((t) => (t.id === v.id ? v : t)) : [...g.trucks, v],
+        activeId: v.id,
+      })),
+    [updateGarage],
+  );
+
+  const selectTruck = useCallback(
+    (id: string) => updateGarage((g) => (g.trucks.some((t) => t.id === id) ? { ...g, activeId: id } : g)),
+    [updateGarage],
+  );
+
+  const deleteTruck = useCallback(
+    (id: string) =>
+      updateGarage((g) => {
+        if (g.trucks.length <= 1) return g;
+        const trucks = g.trucks.filter((t) => t.id !== id);
+        return { trucks, activeId: g.activeId === id ? trucks[0].id : g.activeId };
+      }),
+    [updateGarage],
+  );
+
+  const vehicle = garage.trucks.find((t) => t.id === garage.activeId) ?? garage.trucks[0];
 
   const logActivity = useCallback((activity: Activity, at = Date.now()) => {
     setFatigueLog((prev) => {
@@ -82,8 +131,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ loaded, vehicle, setVehicle, fatigueLog, logActivity, clearFatigue, settings, setSettings }),
-    [loaded, vehicle, setVehicle, fatigueLog, logActivity, clearFatigue, settings, setSettings],
+    () => ({
+      loaded,
+      vehicle,
+      trucks: garage.trucks,
+      saveTruck,
+      selectTruck,
+      deleteTruck,
+      fatigueLog,
+      logActivity,
+      clearFatigue,
+      settings,
+      setSettings,
+    }),
+    [loaded, vehicle, garage.trucks, saveTruck, selectTruck, deleteTruck, fatigueLog, logActivity, clearFatigue, settings, setSettings],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

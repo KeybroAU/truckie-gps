@@ -82,6 +82,7 @@ function NetworkSummary({ check, picked, routeM }: { check: NetworkCheck; picked
   const partlyOutside = check.checkedM < routeM - 500;
   const streets = [...new Set(check.stretches.flatMap((s) => s.streets))].slice(0, 4);
   const onlyEnds = check.stretches.length > 0 && check.stretches.every((s) => s.atEnd);
+  const mostlyOff = check.offM > check.checkedM / 2;
   const prohibited = check.stretches.some((s) => s.kind === 'prohibited');
   return (
     <View style={styles.network}>
@@ -92,7 +93,9 @@ function NetworkSummary({ check, picked, routeM }: { check: NetworkCheck; picked
       )}
       {check.offM > 0 ? (
         <Text style={styles.networkText}>
-          Shown in red{streets.length ? `: ${streets.join(', ')}` : ''}.
+          {mostlyOff
+            ? `Most of this route is not on the ${name} network. Plan to break down or swap the combination, or get a permit.`
+            : `Shown in red${streets.length ? `: ${streets.join(', ')}` : ''}.`}
           {onlyEnds ? ' Only near the start or end: local streets and depot access need a permit or council approval.' : ''}
           {prohibited ? ' Includes roads where B-doubles and road trains are banned.' : ''}
           {picked ? ' This is the alternative with the least distance off the network.' : ''}
