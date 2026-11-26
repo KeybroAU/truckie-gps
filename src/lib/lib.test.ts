@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import { GILDERS_DEPOTS, matchDepots } from './depots.ts';
+import { checkDue, CHECK_EVERY_MS, isNetworkData, joinRegions, parseManifest, planUpdate, RETRY_AFTER_MS } from './mapData.ts';
 import { formatHm, pruneLog, summarise as fatigue, toIntervals, type LogEntry } from './fatigue.ts';
 import { decodePolyline, distanceM, formatDistance, pointAlong, snapToLine, cumulativeDistances } from './geo.ts';
 import { initialTracker, spokenDistance, track } from './navigation.ts';
 import { findTruckStops, parseOverpass, parsePhoton } from './places.ts';
-import { buildNetwork, checkRoute, inQueensland, pickRoute, requiredLevel, stretchLines } from './network.ts';
+import { buildNetwork, checkRoute, inArea, pickRoute, requiredLevel, stretchLines } from './network.ts';
 import { buildRouteRequest, parseRoute, parseRoutes, RouteError } from './routing.ts';
 import {
   DEFAULT_PROFILE,
@@ -379,7 +380,7 @@ describe('queensland network', () => {
       ['Brisbane', -27.4698, 153.0251, true],
       ['Moree', -29.4658, 149.8456, false],
     ];
-    for (const [name, lat, lon, inside] of towns) assert.equal(inQueensland(net, { lat, lon }), inside, name);
+    for (const [name, lat, lon, inside] of towns) assert.equal(inArea(net, { lat, lon }), inside, name);
   });
 
   it('picks the Brisbane to Toowoomba alternative that keeps a B-double on the network', () => {
@@ -429,6 +430,30 @@ describe('queensland network', () => {
     assert.ok(check.checkedM > 1000 && check.checkedM < 10_000, `${check.checkedM}`);
   });
 
+  it('checks each part of a route against the network for the state it is in', () => {
+    const [route] = parseRoutes(load('./fixtures/bdouble-goondiwindi-moree.json'));
+    const total = route.cumulative[route.cumulative.length - 1];
+    // A stand-in NSW network overlapping the border, where Queensland, listed first, wins, with one road matching the route.
+    const box: [number, number][] = [[-28.4, 149], [-28.4, 151], [-30, 151], [-30, 149], [-28.4, 149]];
+    const along = route.shape.filter((p) => p.lat < -28.7 && p.lat > -29.2).map((p) => [p.lat, p.lon] as [number, number]);
+    const nsw = buildNetwork({
+      name: 'Test NSW',
+      region: 'NSW',
+      attribution: '',
+      note: '',
+      segments: { '2': [encode(along)] },
+      area: [encode(box)],
+    });
+    const qldOnly = checkRoute(net, route, 2);
+    const both = checkRoute([net, nsw], route, 2);
+    assert.deepEqual(both.regions, ['QLD', 'NSW']);
+    assert.deepEqual(both.coverage, ['QLD', 'NSW']);
+    assert.ok(both.checkedM > total - 500, `${both.checkedM} of ${total}`);
+    assert.ok(both.offM > qldOnly.offM);
+    // The matched stretch between -28.7 and -29.2 is on the network, so it is not all flagged.
+    assert.ok(both.offM < both.checkedM - 30_000, `${both.offM}`);
+  });
+
   it('passes a road train level route that is fully off the network for a longer combination', () => {
     const [route] = parseRoutes(fixture);
     const check = checkRoute(net, route, 5);
@@ -458,5 +483,72 @@ describe('Gilders depots', () => {
     assert.deepEqual(matchDepots('vic').map((d) => d.id), ['gilders-melbourne']);
     assert.equal(matchDepots('perth sydney').length, 0);
     assert.equal(matchDepots('   ').length, 0);
+  });
+});
+
+/** Polyline encoding of [lat, lon] pairs at precision 5, for building test networks. */
+function encode(points: [number, number][]): string {
+  let out = '';
+  let prev = [0, 0];
+  for (const p of points) {
+    for (let k = 0; k < 2; k++) {
+      const v = Math.round(p[k] * 1e5);
+      let d = v - prev[k];
+      prev[k] = v;
+      d = d < 0 ? ~(d << 1) : d << 1;
+      while (d >= 0x20) {
+        out += String.fromCharCode((0x20 | (d & 0x1f)) + 63);
+        d >>= 5;
+      }
+      out += String.fromCharCode(d + 63);
+    }
+  }
+  return out;
+}
+
+describe('map data updates', () => {
+  const sha = (c: string) => c.repeat(64);
+  const entry = (id: string, s: string) => ({ id, region: id.toUpperCase(), name: id, file: `networks/${id}.json`, sha256: sha(s), bytes: 1000 });
+
+  it('reads a manifest and drops entries that are malformed or unsafe', () => {
+    const m = parseManifest({
+      schema: 1,
+      datasets: [entry('wa', 'a'), { ...entry('tas', 'b'), file: '../secret.json' }, { ...entry('act', 'c'), sha256: 'xyz' }, null],
+    });
+    assert.deepEqual(m.datasets.map((d) => d.id), ['wa']);
+    assert.throws(() => parseManifest({ schema: 2, datasets: [] }));
+    assert.throws(() => parseManifest('nope'));
+  });
+
+  it('downloads only new or changed datasets and removes dropped ones', () => {
+    const installed = {
+      wa: { ...entry('wa', 'a'), installedAt: 1 },
+      nt: { ...entry('nt', 'd'), installedAt: 1 },
+      tas: { ...entry('tas', 'b'), installedAt: 1 },
+    };
+    const plan = planUpdate({ schema: 1, datasets: [entry('wa', 'a'), entry('tas', 'e'), entry('act', 'c')] }, installed);
+    assert.deepEqual(plan.download.map((d) => d.id), ['tas', 'act']);
+    assert.deepEqual(plan.remove, ['nt']);
+  });
+
+  it('checks every 4 hours, and retries sooner after a failure', () => {
+    const now = 10 * CHECK_EVERY_MS;
+    assert.equal(checkDue(null, false, now), true);
+    assert.equal(checkDue(now - CHECK_EVERY_MS + 60_000, true, now), false);
+    assert.equal(checkDue(now - CHECK_EVERY_MS, true, now), true);
+    assert.equal(checkDue(now - RETRY_AFTER_MS, false, now), true);
+    assert.equal(checkDue(now - RETRY_AFTER_MS + 60_000, false, now), false);
+  });
+
+  it('accepts only network files with segments and an area', () => {
+    assert.equal(isNetworkData({ name: 'x', region: 'WA', segments: { '2': [] }, area: ['abc'] }), true);
+    assert.equal(isNetworkData({ name: 'x', region: 'WA', segments: { '2': [] }, area: [] }), false);
+    assert.equal(isNetworkData({ name: 'x', segments: { '2': [] }, area: ['abc'] }), false);
+    assert.equal(isNetworkData(null), false);
+  });
+
+  it('joins region names for messages', () => {
+    assert.equal(joinRegions(['QLD']), 'QLD');
+    assert.equal(joinRegions(['QLD', 'WA', 'TAS']), 'QLD, WA and TAS');
   });
 });

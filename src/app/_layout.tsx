@@ -2,6 +2,7 @@ import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import { AppStateProvider } from '@/state/AppState';
+import { useMapDataUpdates } from '@/state/mapData';
 import { colors } from '@/theme';
 
 const theme = {
@@ -10,6 +11,7 @@ const theme = {
 };
 
 export default function RootLayout() {
+  useMapDataUpdates();
   return (
     <AppStateProvider>
       <ThemeProvider value={theme}>

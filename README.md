@@ -8,7 +8,8 @@ It routes for your actual rig: height, width, length, gross mass, axle load and 
 
 - **Truck routing.** Routes avoid roads with mapped height, width, length, weight and axle-load limits, and roads closed to dangerous goods. Options to avoid tolls, ferries and unsealed roads. Prefers highways over minor streets.
 - **Truck profiles.** Save each truck you drive with its own name, type (rigid, truck and dog, semi-trailer, B-double, type 1 or type 2 road train), length, width, height, mass, axles and load, and switch between them. Choosing a type fills in typical figures to edit. The route is planned for the truck in use: it avoids roads signed below its size and mass, keeps longer combinations to highways and main roads more strongly, and in Queensland keeps to the network for its type and length. The Vehicle tab explains what the route will do for that truck and flags sizes that need a permit.
-- **Queensland B-double and road train networks.** For B-doubles, road trains and other combinations over 19 m, routes in Queensland are checked against TMR's gazetted heavy vehicle routes. The app asks for alternative routes, picks the one with the least distance off the network for your combination, and draws any off-network stretches in red with their street names. Elsewhere, combinations over 19 m, 4.3 m high, 2.5 m wide or 42.5 t get a reminder to check state network maps.
+- **State B-double and road train networks.** For B-doubles, road trains and other combinations over 19 m, routes in Queensland, Western Australia, Tasmania and the ACT are checked against the state's gazetted networks. The app asks for alternative routes, picks the one with the least distance off the network for your combination, and draws any off-network stretches in red with their street names. In NSW, Victoria, SA and the NT, combinations over 19 m, 4.3 m high, 2.5 m wide or 42.5 t get a reminder to check state network maps.
+- **Network updates every 4 hours.** The WA, Tasmanian and ACT networks are downloaded, not built in. A scheduled job rebuilds them from the state road agencies every 4 hours, and the app checks for changes on launch, on return to the app and every 4 hours while open, downloading only files that changed. The Vehicle tab shows when it last checked and has a Check now button.
 
 - **Queensland route conditions.** The same check lists TMR's gazetted conditions along the route, such as curfews, school-time bans, speed limits, turn bans and "no thoroughfare" sections, marks them on the map, and shows the next one under the navigation banner from 1.5 km away. Time and speed conditions are also spoken.
 - **Gilders Transport depots.** The Sydney, Melbourne, Brisbane, Adelaide and Perth depots are marked on the map. Tap one for its address and phone number, and go there or add it as a stop. Searching "Gilders" or a depot suburb lists them too. The warehouse button hides or shows them.
@@ -62,6 +63,7 @@ npx expo-doctor
 | Place search | `src/lib/places.ts` | [Photon](https://photon.komoot.io/), limited to Australia |
 | Truck stops | `src/lib/places.ts` | [Overpass API](https://overpass-api.de/), with fallback servers |
 | Queensland networks | `src/lib/network.ts`, `src/data/qld-hv-network.json` | Bundled TMR data, checked on the phone |
+| WA, TAS and ACT networks | `src/state/mapData.ts`, `scripts/update_networks.py` | Downloaded from this repository's `data` branch, checked on the phone |
 | Turn-by-turn | `src/lib/navigation.ts` | Runs on the phone |
 | Fatigue rules | `src/lib/fatigue.ts` | Runs on the phone |
 
@@ -80,6 +82,25 @@ Queensland heavy vehicle routes © The State of Queensland (Department of Transp
 
 Depot addresses come from [gilders.com.au](https://www.gilders.com.au/contact-us) and are in `src/lib/depots.ts`. Sydney and Brisbane are placed with the NSW and Queensland government address services and Melbourne with OpenStreetMap. Perth and Adelaide are only placed to the street, and the app says so on their cards.
 
+### Network updates
+
+`scripts/update_networks.py` builds `networks/wa.json`, `networks/tas.json`, `networks/act.json` and `manifest.json` in the same format as the Queensland file, from public ArcGIS services that need no key:
+
+| Region | Source | Levels |
+| --- | --- | --- |
+| WA | [Main Roads WA HVS Networks](https://portal-mainroads.opendata.arcgis.com/pages/hvs-networks), Tandem Drive 1-10 All Networks (CC BY 4.0) | Network 2-4 (27.5 m) as B-double, 5-8 (36.5 m) as type 1 road train, 9-10 (53.5 m) as type 2 road train |
+| TAS | Department of State Growth, HVN Freight Roads and Bridges (CC BY 4.0) | 23 m and 26 m B-double, "Restricted Road" as banned, conditions of conditionally approved roads listed. Road trains are not allowed in Tasmania |
+| ACT | ACT Government B-double routes | 26 m B-double |
+
+`.github/workflows/update-map-data.yml` runs it every 4 hours and commits to the `data` branch only when the output changed; nothing in the output depends on the time it ran. The app reads `https://raw.githubusercontent.com/KeybroAU/truckie-gps/data/manifest.json`, downloads changed files, checks their SHA-256 and keeps them on the phone, so the last good copy works offline. To build them locally:
+
+```bash
+pip install numpy shapely
+python scripts/update_networks.py ./map-data
+```
+
+Queensland's B-double and road train networks are no longer published as open data; TMR froze them in April 2024 and current versions are only on the NHVR National Network Map, which has no public data feed. NSW, Victoria and SA networks are likewise only on the NHVR map, and the NT publishes none, so those are not checked.
+
 Truck profiles, the fatigue log and the voice and depot settings are saved on the phone.
 
 None of these services need an API key. The public Valhalla, Photon and Overpass servers are free community services with fair-use limits, so a production app with many drivers should run its own Valhalla server (or use a paid one) and change `VALHALLA_URL` in `src/lib/routing.ts`. A self-hosted server also removes the public server's 1,500 km route limit. Until then, add a stop part way for trips longer than that, such as Brisbane to Perth.
@@ -87,7 +108,7 @@ None of these services need an API key. The public Valhalla, Photon and Overpass
 ## Limits
 
 - **Map data.** Bridge clearances, load limits and truck bans come from OpenStreetMap. They are good on major freight routes but can be missing or wrong elsewhere. Always obey signs.
-- **Restricted access networks.** Only Queensland's B-double and road train networks are checked. TMR stopped updating that dataset in April 2024 and points to the [NHVR National Network Map](https://www.nhvr.gov.au/road-access/route-planner); route conditions are shown as written and are not checked against the time you will be there. The check matches route points to network roads within 35 m, so a parallel service road can occasionally pass. Conditions are matched to the route by position and direction, so some listed ones, such as turn bans at a junction you drive straight through, will not apply to your trip. Higher Mass Limits, PBS and over-dimension networks, permits and other states are not checked.
+- **Restricted access networks.** Only Queensland, WA, Tasmanian and ACT B-double and road train networks are checked. WA network conditions and the WA tri drive, concessional and PBS networks are not included. TMR stopped updating the Queensland dataset in April 2024 and points to the [NHVR National Network Map](https://www.nhvr.gov.au/road-access/route-planner); route conditions are shown as written and are not checked against the time you will be there. The check matches route points to network roads within 35 m, so a parallel service road can occasionally pass. Conditions are matched to the route by position and direction, so some listed ones, such as turn bans at a junction you drive straight through, will not apply to your trip. Higher Mass Limits, PBS and over-dimension networks and permits are not checked.
 - **Fatigue.** Only Standard Hours for solo drivers in HVNL states (QLD, NSW, VIC, SA, TAS, ACT) are covered. Two-up, BFM and AFM schemes, WA and the NT have different rules, and the 14-day night rest rule is not counted down. The app is a planning aid, not an electronic work diary, so keep your National Driver Work Diary.
 - **Background use.** Navigation runs with the app open on screen, which is how a dash-mounted phone is used. Navigation with the screen locked would need a development build with background location.
 - **Offline.** Maps and routing need mobile data. Remote areas without coverage keep the route already loaded, but cannot reroute.

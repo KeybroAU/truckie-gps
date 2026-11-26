@@ -26,6 +26,7 @@ import { fetchRoutes, type Route } from '@/lib/routing';
 import { needsRavCheck, summarise as summariseVehicle } from '@/lib/vehicle';
 import { speak, stopSpeaking } from '@/lib/voice';
 import { useAppState } from '@/state/AppState';
+import { useMapData } from '@/state/mapData';
 import { colors, radius, tabBarStyle } from '@/theme';
 
 const AU_CENTER = { lat: -25.6, lon: 134.4, zoom: 3.3 };
@@ -44,6 +45,8 @@ export default function DriveScreen() {
   const navigation = useNavigation();
   const { vehicle, settings, setSettings, fatigueLog, logActivity } = useAppState();
   const { fix: gpsFix, status: gpsStatus } = useLocation();
+  const { networks: downloadedNetworks } = useMapData();
+  const networks = useCallback(() => [getQldNetwork(), ...downloadedNetworks], [downloadedNetworks]);
   const mapRef = useRef<TruckMapHandle>(null);
   const [mapReady, setMapReady] = useState(false);
   const centredOnce = useRef(false);
@@ -138,8 +141,8 @@ export default function DriveScreen() {
         if (ctrl.signal.aborted) return null;
         let r = routes[0];
         if (level !== null) {
-          const net = getQldNetwork();
-          const best = pickRoute(routes.map((route) => ({ route, check: checkRoute(net, route, level) })));
+          const nets = networks();
+          const best = pickRoute(routes.map((route) => ({ route, check: checkRoute(nets, route, level) })));
           r = best.route;
           setNetwork(best.check ? { route: r, check: best.check, picked: r !== routes[0] } : null);
         }
@@ -157,7 +160,7 @@ export default function DriveScreen() {
         if (routeAbort.current === ctrl) setRouteLoading(false);
       }
     },
-    [destination, vehicle],
+    [destination, vehicle, networks],
   );
 
   // Plan or re-plan the trip whenever its inputs change outside navigation.
@@ -184,7 +187,7 @@ export default function DriveScreen() {
       if (r) fitRoute(r);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [destination, stops, start, vehicle, hasGps, gpsStatus, navigating, routeAttempt]);
+  }, [destination, stops, start, vehicle, hasGps, gpsStatus, navigating, routeAttempt, networks]);
 
   // Place search, debounced.
   useEffect(() => {

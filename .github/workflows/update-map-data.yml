@@ -1,0 +1,53 @@
+name: Update map data
+
+# Rebuilds the downloadable state heavy vehicle networks every 4 hours and commits
+# them to the `data` branch only when a source changed. The app checks that branch.
+on:
+  schedule:
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: map-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install numpy shapely
+
+      - name: Check out the data branch
+        run: |
+          if git ls-remote --exit-code --heads origin data > /dev/null; then
+            git fetch --depth=1 origin data
+            git worktree add --detach map-data FETCH_HEAD
+          else
+            git worktree add --orphan -b data map-data
+          fi
+
+      - name: Rebuild networks
+        run: python scripts/update_networks.py map-data
+
+      - name: Commit changes
+        working-directory: map-data
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Map data unchanged."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Update map data"
+          git push origin HEAD:refs/heads/data

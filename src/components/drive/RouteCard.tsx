@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { RESTRICTION_ICONS } from '@/components/drive/restrictions';
 import { Button, Card, Icon, Pill } from '@/components/ui';
 import { formatClock, formatDistance, formatDuration } from '@/lib/geo';
+import { joinRegions } from '@/lib/mapData';
 import { LEVEL_NAMES, type NetworkCheck, type RouteRestriction } from '@/lib/network';
 import type { Route } from '@/lib/routing';
 import { colors } from '@/theme';
@@ -14,7 +15,7 @@ type Props = {
   error: string | null;
   destinationName: string;
   ravWarning: boolean;
-  /** Result of checking the route against the Queensland network for this vehicle. */
+  /** Result of checking the route against the state networks for this vehicle. */
   network: { check: NetworkCheck; picked: boolean } | null;
   canStart: boolean;
   onStart: () => void;
@@ -77,6 +78,13 @@ export default function RouteCard({ route, loading, error, destinationName, ravW
   );
 }
 
+const SOURCES: Record<string, string> = {
+  QLD: 'QLD: TMR gazetted routes and conditions, unchanged since April 2024.',
+  WA: 'WA: Main Roads WA tandem drive networks.',
+  TAS: 'TAS: State Growth B-double networks.',
+  ACT: 'ACT: ACT Government B-double routes.',
+};
+
 function NetworkSummary({ check, picked, routeM }: { check: NetworkCheck; picked: boolean; routeM: number }) {
   const name = LEVEL_NAMES[check.level];
   const partlyOutside = check.checkedM < routeM - 500;
@@ -84,12 +92,13 @@ function NetworkSummary({ check, picked, routeM }: { check: NetworkCheck; picked
   const onlyEnds = check.stretches.length > 0 && check.stretches.every((s) => s.atEnd);
   const mostlyOff = check.offM > check.checkedM / 2;
   const prohibited = check.stretches.some((s) => s.kind === 'prohibited');
+  const where = check.regions.join('/');
   return (
     <View style={styles.network}>
       {check.offM === 0 ? (
-        <Pill text={`On the QLD ${name} network`} icon="check-decagram" tone="ok" />
+        <Pill text={`On the ${where} ${name} network`} icon="check-decagram" tone="ok" />
       ) : (
-        <Pill text={`${formatDistance(check.offM)} off the QLD ${name} network`} icon="alert" tone={onlyEnds ? 'warn' : 'danger'} />
+        <Pill text={`${formatDistance(check.offM)} off the ${where} ${name} network`} icon="alert" tone={onlyEnds ? 'warn' : 'danger'} />
       )}
       {check.offM > 0 ? (
         <Text style={styles.networkText}>
@@ -103,8 +112,8 @@ function NetworkSummary({ check, picked, routeM }: { check: NetworkCheck; picked
       ) : null}
       {check.restrictions.length ? <RestrictionList items={check.restrictions} /> : null}
       <Text style={styles.source}>
-        TMR gazetted routes and conditions, unchanged since April 2024.{partlyOutside ? ' Parts outside Queensland are not checked.' : ''} Confirm on
-        the NHVR National Network Map.
+        {check.regions.map((r) => SOURCES[r] ?? `${r} network.`).join(' ')}
+        {partlyOutside ? ` Parts outside ${joinRegions(check.coverage)} are not checked.` : ''} Confirm on the NHVR National Network Map.
       </Text>
     </View>
   );
@@ -123,7 +132,7 @@ function RestrictionList({ items }: { items: RouteRestriction[] }) {
       >
         <Icon name={timed ? 'clock-alert-outline' : 'information-outline'} size={18} color={colors.warn} />
         <Text style={styles.notesTitle}>
-          {items.length} TMR {items.length === 1 ? 'condition' : 'conditions'} along this route
+          {items.length} gazetted {items.length === 1 ? 'condition' : 'conditions'} along this route
           {timed ? ', including time limits' : ''}
         </Text>
         <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />

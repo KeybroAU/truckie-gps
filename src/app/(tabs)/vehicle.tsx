@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import { Button, Card, Icon } from '@/components/ui';
+import { ALL_REGIONS, joinRegions } from '@/lib/mapData';
 import { LEVEL_NAMES, requiredLevel } from '@/lib/network';
 import {
   LIMITS,
@@ -18,6 +19,7 @@ import {
   type VehicleProfile,
 } from '@/lib/vehicle';
 import { useAppState } from '@/state/AppState';
+import { checkMapData, useMapData, type MapDataState } from '@/state/mapData';
 import { colors, radius, touch } from '@/theme';
 
 const SIZE_FIELDS: NumericField[] = ['lengthM', 'widthM', 'heightM'];
@@ -41,6 +43,9 @@ const ROAD_PREFERENCE: Record<TruckType, string> = {
 
 export default function VehicleScreen() {
   const { vehicle, trucks, saveTruck, selectTruck, deleteTruck } = useAppState();
+  const mapData = useMapData();
+  const covered = ['QLD', ...mapData.networks.map((n) => n.region)];
+  const uncovered = ALL_REGIONS.filter((r) => !covered.includes(r));
   const [profile, setProfile] = useState(vehicle);
   const [draft, setDraft] = useState<Draft>(() => toDraft(vehicle));
   const [saved, setSaved] = useState(false);
@@ -219,16 +224,19 @@ export default function VehicleScreen() {
               <Bullet icon="check-circle-outline">General access: no B-double or road train network needed.</Bullet>
             ) : level === 5 ? (
               <Bullet icon="alert" tone="warn">
-                No gazetted network takes combinations over 53.5 m. Every Queensland road will be flagged; you need a permit.
+                No gazetted network takes combinations over 53.5 m. Every road in {joinRegions(covered)} will be flagged; you need a
+                permit.
               </Bullet>
             ) : (
               <Bullet icon="map-check-outline">
-                In Queensland, keeps to the {LEVEL_NAMES[level]} network: picks the route with the least distance off it, shows
-                any off-network roads in red and lists TMR conditions.
+                In {joinRegions(covered)}, keeps to the {LEVEL_NAMES[level]} network: picks the route with the least distance off
+                it, shows any off-network roads in red and lists gazetted conditions.
               </Bullet>
             )}
             {needsRavCheck(candidate) ? (
-              <Bullet icon="map-search-outline">Outside Queensland, check the NHVR Route Planner or your state&apos;s network maps.</Bullet>
+              <Bullet icon="map-search-outline">
+                In {joinRegions(uncovered)}, check the NHVR Route Planner or the state&apos;s network maps.
+              </Bullet>
             ) : null}
             {notes.map((n) => (
               <Bullet key={n} icon="alert" tone="warn">
@@ -255,11 +263,47 @@ export default function VehicleScreen() {
       <Text style={styles.footnote}>
         Bridge heights and load limits come from OpenStreetMap and may be missing or out of date. Always obey road signs.
       </Text>
+      <MapDataCard data={mapData} />
       <Text style={styles.footnote}>
         Queensland heavy vehicle routes © The State of Queensland (Department of Transport and Main Roads) 2025, CC BY 3.0 AU.
-        Queensland boundary © Australian Bureau of Statistics, CC BY 4.0.
+        State boundaries © Australian Bureau of Statistics, CC BY 4.0.
+        {mapData.networks.map((n) => ` ${n.meta.attribution}`).join('')}
       </Text>
     </ScrollView>
+  );
+}
+
+function MapDataCard({ data }: { data: MapDataState }) {
+  const when = (t: number) =>
+    new Date(t).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const downloaded = Object.values(data.installed).sort((a, b) => a.region.localeCompare(b.region));
+  return (
+    <>
+      <Text style={styles.heading}>Network map updates</Text>
+      <Card style={styles.summary}>
+        <Bullet icon="map-check-outline">QLD: built into the app (TMR, unchanged since April 2024).</Bullet>
+        {downloaded.map((d) => (
+          <Bullet key={d.id} icon="cloud-check-outline">
+            {d.region}: {d.name}, downloaded {when(d.installedAt)}.
+          </Bullet>
+        ))}
+        <Bullet icon={data.error ? 'cloud-alert' : 'update'} tone={data.error ? 'warn' : undefined}>
+          {data.checking
+            ? 'Checking for updates…'
+            : data.lastCheckAt
+              ? `${data.lastCheckOk ? 'Checked' : 'Could not check'} ${when(data.lastCheckAt)}. Checks again every 4 hours while the app is in use.`
+              : 'Not checked yet. Needs mobile data.'}
+        </Bullet>
+        <Button
+          title="Check now"
+          icon="refresh"
+          kind="secondary"
+          onPress={() => checkMapData(true)}
+          disabled={data.checking}
+          style={{ marginTop: 8 }}
+        />
+      </Card>
+    </>
   );
 }
 
