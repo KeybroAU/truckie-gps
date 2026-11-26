@@ -3,19 +3,25 @@ import type { Route } from './routing.ts';
 import type { VehicleProfile } from './vehicle.ts';
 
 /**
- * Checks routes against the gazetted Queensland multi-combination networks
- * (TMR Heavy Vehicle Routes). Each network admits every smaller combination,
- * so a road on the type 2 road train network is also fine for a B-double.
+ * Checks routes against state multi-combination networks: the bundled Queensland
+ * TMR Heavy Vehicle Routes and any downloaded state networks. Each network admits
+ * every smaller combination, so a road on the type 2 road train network is also
+ * fine for a B-double.
  */
 export type NetworkData = {
   name: string;
+  /** State or territory abbreviation. Defaults to QLD for the bundled file. */
+  region?: string;
   attribution: string;
-  frozen: string;
+  frozen?: string;
   note: string;
   segments: Record<string, string[]>;
-  /** TMR route restrictions: points are [lat, lon, level, type index, text index]. */
+  /** Route conditions: points are [lat, lon, level, type index, text index]. */
   restrictions?: { types: string[]; texts: string[]; points: [number, number, number, number, number][] };
-  queensland: string[];
+  /** Outline of the area the network covers, as encoded polylines. */
+  area?: string[];
+  /** The bundled Queensland file's name for `area`. */
+  queensland?: string[];
 };
 
 export type RestrictionKind = 'access' | 'end' | 'turn' | 'time' | 'speed';
@@ -80,6 +86,7 @@ const RESTRICTION_M = 40;
 const cellKey = (ix: number, iy: number) => ix * 20000 + iy;
 
 export type Network = {
+  region: string;
   meta: Pick<NetworkData, 'name' | 'attribution' | 'frozen' | 'note'>;
   /** lon1, lat1, lon2, lat2 for every edge. */
   edges: Float64Array;
@@ -87,7 +94,7 @@ export type Network = {
   cells: Map<number, number[]>;
   restrictions: Restriction[];
   restrictionCells: Map<number, number[]>;
-  queensland: Outline[];
+  area: Outline[];
 };
 
 type Outline = {
@@ -146,7 +153,7 @@ export function buildNetwork(data: NetworkData): Network {
     else restrictionCells.set(k, [restrictions.length]);
     restrictions.push({ lat, lon, level, kind: KIND_BY_TYPE[r!.types[type]] ?? 'access', text: r!.texts[text], axis: NaN });
   }
-  const queensland = data.queensland.map((enc): Outline => {
+  const area = (data.area ?? data.queensland ?? []).map((enc): Outline => {
     const ring = decodePolyline(enc, 5);
     let minLat = Infinity;
     let maxLat = -Infinity;
@@ -172,13 +179,14 @@ export function buildNetwork(data: NetworkData): Network {
   });
   for (const r of restrictions) r.axis = nearestAxis(edges, cells, r);
   return {
+    region: data.region ?? 'QLD',
     meta: { name: data.name, attribution: data.attribution, frozen: data.frozen, note: data.note },
     edges,
     levels,
     cells,
     restrictions,
     restrictionCells,
-    queensland,
+    area,
   };
 }
 
@@ -211,8 +219,8 @@ function nearestAxis(edges: Float64Array, cells: Map<number, number[]>, p: LatLo
   return axis;
 }
 
-export function inQueensland(net: Network, p: LatLon): boolean {
-  for (const poly of net.queensland) {
+export function inArea(net: Network, p: LatLon): boolean {
+  for (const poly of net.area) {
     if (p.lat < poly.minLat || p.lat > poly.maxLat || p.lon < poly.minLon || p.lon > poly.maxLon) continue;
     let inside = false;
     const r = poly.ring;
@@ -277,8 +285,12 @@ export type Stretch = {
 
 export type NetworkCheck = {
   level: number;
-  /** Route length inside Queensland that was checked. */
+  /** Route length inside a network's area that was checked. */
   checkedM: number;
+  /** Regions the route was checked in, in driving order. */
+  regions: string[];
+  /** Every region a network was loaded for. */
+  coverage: string[];
   offM: number;
   stretches: Stretch[];
   /** Gazetted conditions on the route for this vehicle's networks, in driving order. */
@@ -329,31 +341,34 @@ function restrictionsNear(
   }
 }
 
-export function checkRoute(net: Network, route: Route, level: number): NetworkCheck {
+export function checkRoute(networks: Network | Network[], route: Route, level: number): NetworkCheck {
+  const nets = Array.isArray(networks) ? networks : [networks];
   const total = route.cumulative[route.cumulative.length - 1] ?? 0;
   let checkedM = 0;
+  const regions: string[] = [];
   const raw: { fromM: number; toM: number; kind: Stretch['kind'] }[] = [];
   let open: { fromM: number; toM: number; kind: Stretch['kind'] } | null = null;
 
-  const found = new Map<number, number>();
+  const found = nets.map(() => new Map<number, number>());
   const points: LatLon[] = [];
   const bearings: number[] = [];
-  const inside: boolean[] = [];
+  /** Index of the network whose area each point is in, or -1. */
+  const inside: number[] = [];
   for (let d = 0; d <= total; d += STEP_M) {
     const { point, bearing } = pointAlong(route.shape, route.cumulative, d);
     points.push(point);
     bearings.push(bearing);
-    inside.push(inQueensland(net, point));
+    inside.push(nets.findIndex((n) => inArea(n, point)));
   }
-  // The state boundary follows the coast up estuaries, so bridges over them read as outside.
+  // State boundaries follow the coast up estuaries, so bridges over them read as outside.
   for (let i = 0; i < inside.length; ) {
-    if (inside[i]) {
+    if (inside[i] >= 0) {
       i++;
       continue;
     }
     let j = i;
-    while (j < inside.length && !inside[j]) j++;
-    if (i > 0 && j < inside.length && (j - i) * STEP_M < WATER_GAP_M) inside.fill(true, i, j);
+    while (j < inside.length && inside[j] < 0) j++;
+    if (i > 0 && j < inside.length && inside[i - 1] === inside[j] && (j - i) * STEP_M < WATER_GAP_M) inside.fill(inside[j], i, j);
     i = j;
   }
 
@@ -361,11 +376,14 @@ export function checkRoute(net: Network, route: Route, level: number): NetworkCh
     const d = i * STEP_M;
     const point = points[i];
     let kind: Stretch['kind'] | null = null;
-    if (inside[i]) {
+    const ni = inside[i];
+    if (ni >= 0) {
+      const net = nets[ni];
       checkedM += Math.min(STEP_M, total - d);
+      if (!regions.includes(net.region)) regions.push(net.region);
       const near = levelsNear(net, point, MATCH_M);
       if (near.best < level) kind = near.prohibited ? 'prohibited' : 'off';
-      restrictionsNear(net, point, bearings[i], level, found, d);
+      restrictionsNear(net, point, bearings[i], level, found[ni], d);
     }
     if (kind && open && open.kind === kind) {
       open.toM = Math.min(total, d + STEP_M);
@@ -393,13 +411,21 @@ export function checkRoute(net: Network, route: Route, level: number): NetworkCh
     }));
   const restrictions: RouteRestriction[] = [];
   const texts = new Set<string>();
-  for (const [i, alongM] of [...found].sort((a, b) => a[1] - b[1])) {
-    const r = net.restrictions[i];
+  const hits = found.flatMap((m, ni) => [...m].map(([i, alongM]) => ({ r: nets[ni].restrictions[i], alongM })));
+  for (const { r, alongM } of hits.sort((a, b) => a.alongM - b.alongM)) {
     if (texts.has(r.text)) continue;
     texts.add(r.text);
     restrictions.push({ ...r, alongM });
   }
-  return { level, checkedM, offM: stretches.reduce((sum, s) => sum + s.toM - s.fromM, 0), stretches, restrictions };
+  return {
+    level,
+    checkedM,
+    regions,
+    coverage: nets.map((n) => n.region),
+    offM: stretches.reduce((sum, s) => sum + s.toM - s.fromM, 0),
+    stretches,
+    restrictions,
+  };
 }
 
 function streetsBetween(route: Route, fromM: number, toM: number): string[] {
