@@ -1,0 +1,29 @@
+{
+  "datasets": [
+    {
+      "bytes": 1535603,
+      "file": "networks/wa.json",
+      "id": "wa",
+      "name": "Restricted Access Vehicle networks - Western Australia",
+      "region": "WA",
+      "sha256": "9f5d7abcc0ed0b17a6c59069b5b3f2b2b8292c837d62aeee3781c4aafe551234"
+    },
+    {
+      "bytes": 417613,
+      "file": "networks/tas.json",
+      "id": "tas",
+      "name": "B-double networks - Tasmania",
+      "region": "TAS",
+      "sha256": "7889ca15538352ad4fe7b9acbb9d13309c9c8ffbfffa5772cab4e7749e08147a"
+    },
+    {
+      "bytes": 34053,
+      "file": "networks/act.json",
+      "id": "act",
+      "name": "B-double routes - ACT",
+      "region": "ACT",
+      "sha256": "74e19cb98904502d06ab4e73b4c5b0e9ba5580d61d9d1c1fd956cae7e3bb78be"
+    }
+  ],
+  "schema": 1
+}
