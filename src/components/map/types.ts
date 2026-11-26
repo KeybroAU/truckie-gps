@@ -12,6 +12,7 @@ export type MapCommand =
   | { type: 'destination'; lat?: number; lon?: number }
   | { type: 'stops'; items: { lat: number; lon: number }[] }
   | { type: 'pois'; items: { id: string; kind: string; name: string; lat: number; lon: number }[] }
+  | { type: 'depots'; items: { id: string; label: string; lat: number; lon: number }[] }
   | { type: 'mode'; navigating: boolean }
   | { type: 'center'; lat: number; lon: number; zoom?: number };
 
@@ -20,7 +21,8 @@ export type MapEvent =
   | { type: 'error'; message: string }
   | { type: 'userpan' }
   | { type: 'longpress'; lat: number; lon: number }
-  | { type: 'poi'; id: string };
+  | { type: 'poi'; id: string }
+  | { type: 'depot'; id: string };
 
 export type TruckMapHandle = { send: (cmd: MapCommand) => void };
 

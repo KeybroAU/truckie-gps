@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import DepotCard from '@/components/drive/DepotCard';
 import NavBanner from '@/components/drive/NavBanner';
 import NavBar from '@/components/drive/NavBar';
 import PoiCard from '@/components/drive/PoiCard';
@@ -14,6 +15,7 @@ import TruckMap from '@/components/map/TruckMap';
 import type { MapEvent, TruckMapHandle } from '@/components/map/types';
 import { RoundButton } from '@/components/ui';
 import { useLocation } from '@/hooks/useLocation';
+import { depotToPlace, GILDERS_DEPOTS, matchDepots, type Depot } from '@/lib/depots';
 import { summarise as summariseFatigue } from '@/lib/fatigue';
 import { distanceM, pointAlong, type LatLon } from '@/lib/geo';
 import { initialTracker, track, type Fix, type Progress, type TrackerState } from '@/lib/navigation';
@@ -79,6 +81,7 @@ export default function DriveScreen() {
   const [poiStatus, setPoiStatus] = useState<string | null>(null);
   const poiCenter = useRef<LatLon | null>(null);
   const [selectedPoi, setSelectedPoi] = useState<Poi | null>(null);
+  const [selectedDepot, setSelectedDepot] = useState<Depot | null>(null);
 
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -194,14 +197,17 @@ export default function DriveScreen() {
       return;
     }
     const ctrl = new AbortController();
+    const depotResults = matchDepots(q).map(depotToPlace);
     setSearching(true);
     const t = setTimeout(async () => {
       try {
         const found = await searchPlaces(q, gpsRef.current, ctrl.signal);
-        setResults(found);
+        setResults([...depotResults, ...found]);
         setSearchError(null);
       } catch (e) {
-        if ((e as Error).name !== 'AbortError') setSearchError('Search is not available right now. Check your signal.');
+        if ((e as Error).name === 'AbortError') return;
+        setResults(depotResults);
+        if (!depotResults.length) setSearchError('Search is not available right now. Check your signal.');
       } finally {
         if (!ctrl.signal.aborted) setSearching(false);
       }
@@ -243,6 +249,14 @@ export default function DriveScreen() {
     if (!mapReady) return;
     mapRef.current?.send({ type: 'pois', items: showPois ? pois : [] });
   }, [pois, showPois, mapReady]);
+  useEffect(() => {
+    if (!mapReady) return;
+    mapRef.current?.send({
+      type: 'depots',
+      items: settings.showDepots ? GILDERS_DEPOTS.map(({ id, label, lat, lon }) => ({ id, label, lat, lon })) : [],
+    });
+    if (!settings.showDepots) setSelectedDepot(null);
+  }, [settings.showDepots, mapReady]);
   useEffect(() => {
     if (!mapReady) return;
     mapRef.current?.send({ type: 'mode', navigating });
@@ -414,7 +428,12 @@ export default function DriveScreen() {
         });
         break;
       case 'poi':
+        setSelectedDepot(null);
         setSelectedPoi(poisRef.current.find((p) => p.id === e.id) ?? null);
+        break;
+      case 'depot':
+        setSelectedPoi(null);
+        setSelectedDepot(GILDERS_DEPOTS.find((d) => d.id === e.id) ?? null);
         break;
       case 'error':
         console.warn('Map error:', e.message);
@@ -439,6 +458,7 @@ export default function DriveScreen() {
     setProgress(null);
     setArrived(false);
     setSelectedPoi(null);
+    setSelectedDepot(null);
     setEditing(null);
     setFollow(true);
     setDemoAlong(asDemo ? 0 : null);
@@ -553,12 +573,37 @@ export default function DriveScreen() {
             />
           ) : null}
           <RoundButton icon="gas-station" label="Truck stops and rest areas" active={showPois} onPress={togglePois} />
+          {!navigating ? (
+            <RoundButton
+              icon="warehouse"
+              label={settings.showDepots ? 'Hide Gilders depots' : 'Show Gilders depots'}
+              active={settings.showDepots}
+              onPress={() => setSettings({ ...settings, showDepots: !settings.showDepots })}
+            />
+          ) : null}
           {!navigating || !follow ? (
             <RoundButton icon="crosshairs-gps" label={navigating ? 'Follow truck' : 'My location'} onPress={locate} />
           ) : null}
         </View>
 
-        {selectedPoi ? (
+        {selectedDepot ? (
+          <DepotCard
+            depot={selectedDepot}
+            distanceM={fix ? distanceM(fix, selectedDepot) : null}
+            hasDestination={!!destination && !navigating}
+            onClose={() => setSelectedDepot(null)}
+            onGo={() => {
+              if (navigating) endNavigation();
+              setDestination(depotToPlace(selectedDepot));
+              setStops([]);
+              setSelectedDepot(null);
+            }}
+            onAddStop={() => {
+              setStops((s) => [...s, depotToPlace(selectedDepot)]);
+              setSelectedDepot(null);
+            }}
+          />
+        ) : selectedPoi ? (
           <PoiCard
             poi={selectedPoi}
             distanceM={fix ? distanceM(fix, selectedPoi) : null}

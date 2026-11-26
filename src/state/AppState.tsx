@@ -10,7 +10,9 @@ const TRUCKS_KEY = 'truckgps.trucks.v2';
 const FATIGUE_KEY = 'truckgps.fatigue.v1';
 const SETTINGS_KEY = 'truckgps.settings.v1';
 
-export type Settings = { voice: boolean };
+export type Settings = { voice: boolean; showDepots: boolean };
+
+const DEFAULT_SETTINGS: Settings = { voice: true, showDepots: true };
 
 type AppState = {
   loaded: boolean;
@@ -60,14 +62,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [garage, setGarage] = useState<StoredTrucks>({ trucks: [DEFAULT_PROFILE], activeId: DEFAULT_PROFILE.id });
   const [fatigueLog, setFatigueLog] = useState<LogEntry[]>([]);
-  const [settings, setSettingsState] = useState<Settings>({ voice: true });
+  const [settings, setSettingsState] = useState<Settings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
     (async () => {
       const [v, f, s] = await Promise.all([
         loadTrucks(),
         load<{ log: LogEntry[] }>(FATIGUE_KEY, { log: [] }),
-        load<Settings>(SETTINGS_KEY, { voice: true }),
+        load<Settings>(SETTINGS_KEY, DEFAULT_SETTINGS),
       ]);
       setGarage(v);
       setFatigueLog(pruneLog(f.log, Date.now()));

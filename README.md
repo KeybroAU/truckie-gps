@@ -11,6 +11,7 @@ It routes for your actual rig: height, width, length, gross mass, axle load and 
 - **Queensland B-double and road train networks.** For B-doubles, road trains and other combinations over 19 m, routes in Queensland are checked against TMR's gazetted heavy vehicle routes. The app asks for alternative routes, picks the one with the least distance off the network for your combination, and draws any off-network stretches in red with their street names. Elsewhere, combinations over 19 m, 4.3 m high, 2.5 m wide or 42.5 t get a reminder to check state network maps.
 
 - **Queensland route conditions.** The same check lists TMR's gazetted conditions along the route, such as curfews, school-time bans, speed limits, turn bans and "no thoroughfare" sections, marks them on the map, and shows the next one under the navigation banner from 1.5 km away. Time and speed conditions are also spoken.
+- **Gilders Transport depots.** The Sydney, Melbourne, Brisbane, Adelaide and Perth depots are marked on the map. Tap one for its address and phone number, and go there or add it as a stop. Searching "Gilders" or a depot suburb lists them too. The warehouse button hides or shows them.
 - **Turn-by-turn navigation.** Spoken prompts start 2 km out at highway speed, then again just before the turn, with a "then" prompt for turns close together. Off-route detection and automatic rerouting. The screen stays on while navigating.
 - **Speed.** Current speed with a red warning above your truck's limit (100 km/h by default).
 - **Truck stops and rest areas.** Rest areas, roadhouses and diesel stations tagged for heavy vehicles within 40 km, with toilets, water, AdBlue and 24/7 noted when mapped. Add one as a stop or go straight there.
@@ -77,7 +78,9 @@ python scripts/build_qld_network.py path/to/routes.gdb path/to/restrictions.gdb
 
 Queensland heavy vehicle routes © The State of Queensland (Department of Transport and Main Roads) 2025, [CC BY 3.0 AU](https://creativecommons.org/licenses/by/3.0/au/). Queensland boundary © Australian Bureau of Statistics, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-Truck profiles, the fatigue log and the voice setting are saved on the phone.
+Depot addresses come from [gilders.com.au](https://www.gilders.com.au/contact-us) and are in `src/lib/depots.ts`. Sydney and Brisbane are placed with the NSW and Queensland government address services and Melbourne with OpenStreetMap. Perth and Adelaide are only placed to the street, and the app says so on their cards.
+
+Truck profiles, the fatigue log and the voice and depot settings are saved on the phone.
 
 None of these services need an API key. The public Valhalla, Photon and Overpass servers are free community services with fair-use limits, so a production app with many drivers should run its own Valhalla server (or use a paid one) and change `VALHALLA_URL` in `src/lib/routing.ts`. A self-hosted server also removes the public server's 1,500 km route limit. Until then, add a stop part way for trips longer than that, such as Brisbane to Perth.
 

@@ -110,8 +110,28 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
       var f = e.features && e.features[0];
       if (f) send({ type: 'poi', id: f.properties.id });
     });
-    map.on('mouseenter', 'pois-circle', function () { map.getCanvas().style.cursor = 'pointer'; });
-    map.on('mouseleave', 'pois-circle', function () { map.getCanvas().style.cursor = ''; });
+    map.addSource('depots', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'depots-circle', type: 'circle', source: 'depots',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 7, 14, 14],
+        'circle-color': '${colors.depot}',
+        'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5 } });
+    map.addLayer({ id: 'depots-mark', type: 'symbol', source: 'depots',
+      layout: { 'text-field': 'G', 'text-font': ['Noto Sans Bold'], 'text-allow-overlap': true,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 3, 9, 14, 15] },
+      paint: { 'text-color': '#fff' } });
+    map.addLayer({ id: 'depots-label', type: 'symbol', source: 'depots', minzoom: 4.5,
+      layout: { 'text-field': ['get', 'label'], 'text-size': 13, 'text-offset': [0, 1.2], 'text-anchor': 'top',
+        'text-font': ['Noto Sans Bold'] },
+      paint: { 'text-color': '${colors.depot}', 'text-halo-color': '#fff', 'text-halo-width': 1.8 } });
+    map.on('click', 'depots-circle', function (e) {
+      var f = e.features && e.features[0];
+      if (f) send({ type: 'depot', id: f.properties.id });
+    });
+    ['pois-circle', 'depots-circle'].forEach(function (id) {
+      map.on('mouseenter', id, function () { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', id, function () { map.getCanvas().style.cursor = ''; });
+    });
     ready = true;
     queue.forEach(handle);
     queue = [];
@@ -198,6 +218,15 @@ export function buildMapHtml(initial: { lat: number; lon: number; zoom: number }
           features: (cmd.items || []).map(function (p) {
             return { type: 'Feature', properties: { id: p.id, kind: p.kind, name: p.name },
               geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
+          })
+        });
+        break;
+      case 'depots':
+        map.getSource('depots').setData({
+          type: 'FeatureCollection',
+          features: (cmd.items || []).map(function (d) {
+            return { type: 'Feature', properties: { id: d.id, label: d.label },
+              geometry: { type: 'Point', coordinates: [d.lon, d.lat] } };
           })
         });
         break;

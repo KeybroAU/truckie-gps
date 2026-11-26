@@ -15,6 +15,7 @@ export const colors = {
   danger: '#ff4d4f',
   rest: '#2fbf71',
   fuel: '#7a5cff',
+  depot: '#e5322d',
 };
 
 export const radius = { sm: 8, md: 14, lg: 20 };

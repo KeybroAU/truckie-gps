@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
+import { GILDERS_DEPOTS, matchDepots } from './depots.ts';
 import { formatHm, pruneLog, summarise as fatigue, toIntervals, type LogEntry } from './fatigue.ts';
 import { decodePolyline, distanceM, formatDistance, pointAlong, snapToLine, cumulativeDistances } from './geo.ts';
 import { initialTracker, spokenDistance, track } from './navigation.ts';
@@ -432,5 +433,30 @@ describe('queensland network', () => {
     const [route] = parseRoutes(fixture);
     const check = checkRoute(net, route, 5);
     assert.ok(check.offM > check.checkedM * 0.9);
+  });
+});
+
+describe('Gilders depots', () => {
+  it('has one depot per mainland capital with unique ids, inside Australia', () => {
+    assert.deepEqual(GILDERS_DEPOTS.map((d) => d.state).sort(), ['NSW', 'QLD', 'SA', 'VIC', 'WA']);
+    assert.equal(new Set(GILDERS_DEPOTS.map((d) => d.id)).size, GILDERS_DEPOTS.length);
+    for (const d of GILDERS_DEPOTS) {
+      assert.ok(d.lat < -10 && d.lat > -44 && d.lon > 112 && d.lon < 154, d.id);
+      assert.match(d.address, new RegExp(` ${d.state} \\d{4}$`), d.id);
+    }
+  });
+
+  it('Brisbane depot is in Stapylton, south of the river and near the M1', () => {
+    const d = GILDERS_DEPOTS.find((x) => x.id === 'gilders-brisbane')!;
+    assert.ok(distanceM(d, { lat: -27.7317, lon: 153.2407 }) < 300);
+  });
+
+  it('matches depots by every word of the query', () => {
+    assert.equal(matchDepots('gilders').length, 5);
+    assert.deepEqual(matchDepots('Gilders  perth').map((d) => d.id), ['gilders-perth']);
+    assert.deepEqual(matchDepots('depot stapylton').map((d) => d.id), ['gilders-brisbane']);
+    assert.deepEqual(matchDepots('vic').map((d) => d.id), ['gilders-melbourne']);
+    assert.equal(matchDepots('perth sydney').length, 0);
+    assert.equal(matchDepots('   ').length, 0);
   });
 });
