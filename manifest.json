@@ -1,12 +1,12 @@
 {
   "datasets": [
     {
-      "bytes": 1535603,
+      "bytes": 1535670,
       "file": "networks/wa.json",
       "id": "wa",
       "name": "Restricted Access Vehicle networks - Western Australia",
       "region": "WA",
-      "sha256": "9f5d7abcc0ed0b17a6c59069b5b3f2b2b8292c837d62aeee3781c4aafe551234"
+      "sha256": "91ccbb457857ef4d3f1a23795328c4fd8ee71f2b528b280eed3cc5ba046984e2"
     },
     {
       "bytes": 417613,
